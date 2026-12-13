@@ -25,20 +25,33 @@ def enqueue(
     return row[0]
 
 
-def claim(conn: psycopg.Connection, kinds: list[str]) -> Job | None:
-    """Atomically take the oldest runnable job of the given kinds, or None."""
+# A running job not finished within this window is assumed abandoned by a crashed worker.
+DEFAULT_STALE_AFTER_S = 900
+
+
+def claim(
+    conn: psycopg.Connection, kinds: list[str], stale_after_s: float = DEFAULT_STALE_AFTER_S
+) -> Job | None:
+    """Atomically take the oldest runnable job of the given kinds, or None.
+
+    Runnable means queued and due, or running with a lock older than `stale_after_s`
+    (its worker died without completing or failing it).
+    """
     row = conn.execute(
         """
         update jobs set state = 'running', locked_at = now(), updated_at = now(),
                attempts = attempts + 1
         where id = (
           select id from jobs
-          where state = 'queued' and run_after <= now() and kind = any(%s)
+          where kind = any(%s)
+            and ((state = 'queued' and run_after <= now())
+                 or (state = 'running'
+                     and locked_at < now() - make_interval(secs => %s)))
           order by id for update skip locked limit 1
         )
         returning id, kind, payload, attempts
         """,
-        (kinds,),
+        (kinds, stale_after_s),
     ).fetchone()
     return Job(*row) if row else None
 
