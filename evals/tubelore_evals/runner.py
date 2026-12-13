@@ -111,8 +111,13 @@ async def _collect_answer(llm: LLMClient, model: str, question: str, chunks):
     text: list[str] = []
     citations: list[dict[str, Any]] = []
     done: dict[str, Any] = {}
+    dropped: list[dict[str, Any]] = []
     async for event, data in stream_answer(
-        llm, model, chunks, [{"role": "user", "content": question}]
+        llm,
+        model,
+        chunks,
+        [{"role": "user", "content": question}],
+        on_dropped=lambda m: dropped.append({"n": m.n, "quote": m.quote}),
     ):
         if event == "token":
             text.append(data["text"])
@@ -120,6 +125,7 @@ async def _collect_answer(llm: LLMClient, model: str, question: str, chunks):
             citations.append(data)
         elif event == "done":
             done = data
+    done["dropped_markers"] = dropped
     return "".join(text), citations, done
 
 
@@ -152,6 +158,7 @@ def answer_row(
         "citations": [],
         "emitted": 0,
         "dropped": 0,
+        "dropped_markers": [],
         "answered": False,
         "citation_hit": False,
         "faithful": None,
@@ -176,6 +183,7 @@ def answer_row(
         citations=citations,
         emitted=len(citations),
         dropped=done.get("dropped_citations", 0),
+        dropped_markers=done.get("dropped_markers", []),
         answered=not is_refusal(text, len(citations)),
         citation_hit=citation_hit(
             citations, item.expected_video_id, item.expected_start_s, item.expected_end_s

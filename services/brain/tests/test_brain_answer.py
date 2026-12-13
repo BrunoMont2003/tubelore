@@ -132,3 +132,21 @@ def test_parser_accepts_fullwidth_lenticular_markers():
         " y más.",
     ]
     assert not any("【" in x or "】" in x for x in parts if isinstance(x, str))
+
+
+async def test_stream_answer_reports_dropped_markers_to_optional_callback():
+    class FakeLLM:
+        async def stream(self, **kw):
+            yield LLMDelta(
+                text='Algo [[1: "frase que no existe en los subtitulos para nada"]] fin.'
+            )
+
+    seen = []
+    events = [
+        e
+        async for e in stream_answer(
+            FakeLLM(), "m", [chunk()], [{"role": "user", "content": "q"}], on_dropped=seen.append
+        )
+    ]
+    assert events[-1][1]["dropped_citations"] == 1
+    assert seen == [Marker(1, "frase que no existe en los subtitulos para nada")]
