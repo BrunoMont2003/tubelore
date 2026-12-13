@@ -1,6 +1,7 @@
 """Ingestion jobs: sync_source and the per-video ingest_video state machine."""
 
 import logging
+import random
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -19,8 +20,10 @@ from tubelore_worker.youtube import (
     CaptionFetcher,
     ListedVideo,
     Listing,
+    RateLimitedError,
     SourceRef,
     VideoLister,
+    is_rate_limited,
     keep_listed,
 )
 
@@ -37,8 +40,12 @@ class WorkerConfig:
     chunk_overlap_s: float = 10.0
     embed_batch: int = 16
     request_delay_s: float = 2.0
+    delay_jitter: float = 0.3  # +/- fraction applied to every politeness delay
     max_attempts: int = 3
     retry_base_s: float = 60.0
+    cooldown_start_s: float = 600.0  # runner pause after the first consecutive 429
+    cooldown_factor: float = 2.0
+    cooldown_cap_s: float = 7200.0
 
 
 @dataclass
@@ -49,6 +56,14 @@ class Deps:
     embedder: Embedder
     config: WorkerConfig
     sleep: Any = time.sleep
+    uniform: Any = random.uniform
+
+    def polite_sleep(self) -> None:
+        """Sleep the configured request delay with random jitter (no-op when disabled)."""
+        cfg = self.config
+        if cfg.request_delay_s > 0:
+            j = cfg.delay_jitter
+            self.sleep(cfg.request_delay_s * self.uniform(1 - j, 1 + j))
 
 
 def create_workspace(conn: psycopg.Connection, name: str) -> str:
@@ -100,7 +115,12 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
         listing = Listing(None, None, [ListedVideo(source.ref, None, None)])
         videos = listing.videos
     else:
-        listing = deps.lister.list_videos(source)
+        try:
+            listing = deps.lister.list_videos(source)
+        except Exception as e:
+            if is_rate_limited(e) and not isinstance(e, RateLimitedError):
+                raise RateLimitedError(str(e)) from e
+            raise
         videos = [v for v in listing.videos if keep_listed(v)]
     enqueued = 0
     with conn.transaction():
@@ -140,11 +160,26 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
     return enqueued
 
 
+RATE_LIMITED_ERROR = "rate limited, will retry"
+
+
 def ingest_video(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
-    """Run the whole state machine for one video; on error mark it failed and re-raise."""
+    """Run the whole state machine for one video; on error mark it failed and re-raise.
+
+    A 429 is not the video's fault: it goes back to `pending` without counting an attempt
+    and surfaces as RateLimitedError so the runner can cool down.
+    """
     try:
         _ingest(conn, deps, video_id)
     except Exception as e:
+        if is_rate_limited(e):
+            conn.execute(
+                "update videos set state = 'pending', error = %s, updated_at = now() where id = %s",
+                (RATE_LIMITED_ERROR, video_id),
+            )
+            if isinstance(e, RateLimitedError):
+                raise
+            raise RateLimitedError(str(e)) from e
         conn.execute(
             "update videos set state = 'failed', error = %s, attempts = attempts + 1, "
             "updated_at = now() where id = %s",
@@ -166,8 +201,7 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     if not row:
         raise LookupError(f"video not found: {video_id}")
     youtube_id = row[0]
-    if cfg.request_delay_s > 0:
-        deps.sleep(cfg.request_delay_s)
+    deps.polite_sleep()
 
     info = deps.fetcher.fetch_info(youtube_id)
     conn.execute(
@@ -191,6 +225,7 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     if track is None:  # extension point: Whisper fallback would transcribe here
         _set_state(conn, video_id, VideoState.NO_CAPTIONS)
         return
+    deps.polite_sleep()
     segments = parse_json3(deps.fetcher.download(track))
     if not segments:
         _set_state(conn, video_id, VideoState.NO_CAPTIONS)
@@ -234,3 +269,52 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
                 ),
             )
         _set_state(conn, video_id, VideoState.INDEXED)
+
+
+def retry_failed(
+    conn: psycopg.Connection, workspace_id: str, only_rate_limited: bool = False
+) -> int:
+    """Requeue the workspace's failed ingest jobs and reset their videos; returns the count.
+
+    One job per video (the latest failed one); videos already done or with a queued/running
+    job are skipped, so repeating the call never duplicates work.
+    """
+    if not conn.execute("select 1 from workspaces where id = %s", (workspace_id,)).fetchone():
+        raise LookupError(f"workspace not found: {workspace_id}")
+    rows = conn.execute(
+        """
+        select distinct on (v.id) j.id, v.id, j.last_error
+        from jobs j
+        join videos v on v.id::text = j.payload ->> 'video_id'
+        join source_videos sv on sv.video_id = v.id
+        join sources s on s.id = sv.source_id
+        where j.kind = %s and j.state = 'failed' and s.workspace_id = %s
+          and v.state <> all(%s)
+          and not exists (
+            select 1 from jobs q where q.kind = %s and q.state in ('queued', 'running')
+              and q.payload ->> 'video_id' = v.id::text)
+        order by v.id, j.id desc
+        """,
+        (INGEST_VIDEO, workspace_id, [s.value for s in _DONE_STATES], INGEST_VIDEO),
+    ).fetchall()
+    requeued = 0
+    with conn.transaction():
+        for job_id, video_id, last_error in rows:
+            if only_rate_limited and not (last_error and _is_429_text(last_error)):
+                continue
+            conn.execute(
+                "update jobs set state = 'queued', attempts = 0, run_after = now(), "
+                "locked_at = null, updated_at = now() where id = %s",
+                (job_id,),
+            )
+            conn.execute(
+                "update videos set state = 'pending', error = null, attempts = 0, "
+                "updated_at = now() where id = %s",
+                (video_id,),
+            )
+            requeued += 1
+    return requeued
+
+
+def _is_429_text(text: str) -> bool:
+    return is_rate_limited(Exception(text))
