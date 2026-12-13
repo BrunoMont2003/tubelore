@@ -48,7 +48,7 @@ def test_factory_ollama_id():
 def test_factory_cli_claude():
     client = make_llm_client(settings(llm_model="cli:claude"))
     assert isinstance(client, ClaudeCliClient)
-    assert client.model is None
+    assert client.model == "haiku"
 
 
 def test_factory_cli_claude_model():
@@ -248,10 +248,19 @@ async def test_claude_argv_locks_down_tools(fake_claude):
     assert not any("transcript" in a or "pwned" in a for a in argv)
 
 
-async def test_claude_no_model_flag_by_default(fake_claude):
+async def test_claude_defaults_to_haiku(fake_claude):
+    # Cheapest Claude model by default: this provider spends the user's own subscription.
     record = fake_claude([result_line()])
     await collect(ClaudeCliClient())
-    assert "--model" not in json.loads(record.read_text())["argv"]
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--model") + 1] == "haiku"
+
+
+async def test_claude_constructor_model_overrides_default(fake_claude):
+    record = fake_claude([result_line()])
+    await collect(ClaudeCliClient("sonnet"))
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--model") + 1] == "sonnet"
 
 
 async def test_claude_model_from_request_id(fake_claude):

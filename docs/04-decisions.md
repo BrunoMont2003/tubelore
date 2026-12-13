@@ -50,7 +50,7 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   using its standard key variable (the repo-root env file is exported to the environment, never
   overriding existing variables) or the optional `LLM_API_KEY`/`LLM_API_BASE`. Default: Groq.
   One abstraction (`tubelore_brain.llm.make_llm_client`) serves the brain and the evals.
-- **CLI harness provider:** `cli:claude[:<model>]` runs the locally installed Claude Code
+- **CLI harness provider:** `cli:claude[:<model>]` runs the locally installed Claude Code Defaults to Haiku (cheapest) because it spends the owner's subscription quota.
   headless to use the owner's own subscription (`cli:codex`/`cli:gemini` are reserved). The
   prompt carries untrusted transcript text, so the CLI runs with all tools, MCP, slash commands
   and settings disabled, no session persistence, an empty temp cwd, a minimal environment
