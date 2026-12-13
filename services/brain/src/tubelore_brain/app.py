@@ -24,6 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 from starlette.responses import JSONResponse
+from starlette.routing import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
@@ -37,23 +38,39 @@ log = logging.getLogger("tubelore_brain")
 # Default shipped in tubelore_core config; never a valid credential.
 PLACEHOLDER_TOKEN = "change-me"
 
+# Routed paths reachable without credentials; everything else requires the bearer token.
+OPEN_PATHS = frozenset({"/healthz"})
+
+
+def _expected_token(settings: Settings) -> str:
+    return settings.brain_internal_token.get_secret_value().strip()
+
 
 def token_configured(settings: Settings) -> bool:
-    token = settings.brain_internal_token.get_secret_value()
+    token = _expected_token(settings)
     return bool(token) and token != PLACEHOLDER_TOKEN
 
 
 class BearerGuard:
-    """Pure ASGI guard for `/v1/*`, run before routing so the body is never parsed unauthenticated.
+    """Pure ASGI guard, deny-by-default: only `OPEN_PATHS` are reachable without the token.
 
-    Fails closed: 503 when the token is unset/placeholder, 401 when missing, empty or wrong.
+    Runs before routing so the body is never parsed unauthenticated, and decides on the routed
+    path (ASGI `root_path` removed) so a mount prefix can never bypass it.
+    Fails closed: 503 when the token is unset/placeholder, 401 when missing, empty, wrong or
+    when more than one `Authorization` header is sent.
     """
 
     def __init__(self, app: ASGIApp):
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+        if scope["type"] == "lifespan":
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if get_route_path(scope) in OPEN_PATHS:
             await self.app(scope, receive, send)
             return
         settings: Settings = scope["app"].state.settings
@@ -61,9 +78,10 @@ class BearerGuard:
         if not token_configured(settings):
             response = JSONResponse({"detail": "Brain token not configured"}, status_code=503)
         else:
-            headers = {k.lower(): v for k, v in scope["headers"]}
-            scheme, _, given = headers.get(b"authorization", b"").decode("latin-1").partition(" ")
-            expected = settings.brain_internal_token.get_secret_value()
+            values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+            header = values[0].decode("latin-1") if len(values) == 1 else ""
+            scheme, _, given = header.partition(" ")
+            expected = _expected_token(settings)
             if (
                 scheme.lower() != "bearer"
                 or not given
@@ -107,14 +125,20 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         app.state.embedder = embedder or FastEmbedEmbedder(cfg.embedding_model, cfg.embedding_dim)
         app.state.llm = llm or LiteLLMClient()
         if not token_configured(cfg):
-            log.warning("BRAIN_INTERNAL_TOKEN is unset or the placeholder; /v1/* returns 503")
+            log.warning("BRAIN_INTERNAL_TOKEN is unset or the placeholder; routes return 503")
         try:
             yield
         finally:
             if owns_pool:
                 app.state.pool.close()
 
-    app = FastAPI(title="tubelore-brain", lifespan=lifespan)
+    app = FastAPI(
+        title="tubelore-brain",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     if settings or pool or embedder or llm:
         app.state.settings = settings or get_settings()
         app.state.pool, app.state.embedder, app.state.llm = pool, embedder, llm

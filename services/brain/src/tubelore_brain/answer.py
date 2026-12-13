@@ -87,17 +87,28 @@ class Marker:
 class MarkerParser:
     """Splits a token stream into plain text and `[[n: "quote"]]` markers.
 
-    Unterminated or over-length marker text is returned as `Marker(None, raw)`, never as text.
+    Unterminated or over-length marker text is returned as `Marker(None, raw)`, never as text;
+    after an over-length discard the rest of the marker, up to its `]]`, is swallowed.
     """
 
     def __init__(self, max_len: int = MAX_MARKER_LEN):
         self.max_len = max_len
         self._buf = ""
+        self._skipping = False  # inside an over-length marker, swallowing text up to its `]]`
+        self._skip_tail = ""  # a `]` that may be the first half of the closing `]]`
 
     def feed(self, text: str) -> list[str | Marker]:
         data, self._buf = self._buf + text, ""
         out: list[str | Marker] = []
         while data:
+            if self._skipping:
+                data = self._skip_tail + data
+                end = data.find("]]")
+                if end < 0:
+                    self._skip_tail = "]" if data.endswith("]") else ""
+                    break
+                self._skipping, self._skip_tail, data = False, "", data[end + 2 :]
+                continue
             if not data.startswith("[["):
                 idx = data.find("[[")
                 if idx < 0:
@@ -111,6 +122,7 @@ class MarkerParser:
             if end < 0:
                 if len(data) > self.max_len:
                     out.append(Marker(None, data))
+                    self._skipping = True
                 else:
                     self._buf = data
                 break
@@ -121,6 +133,9 @@ class MarkerParser:
 
     def flush(self) -> list[str | Marker]:
         rest, self._buf = self._buf, ""
+        self._skipping, self._skip_tail = False, ""
+        if rest == "[":  # lone trailing bracket: plain text, not a marker
+            return [rest]
         return [Marker(None, rest)] if rest else []
 
 
