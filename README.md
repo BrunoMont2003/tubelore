@@ -6,7 +6,30 @@
 
 ## Status
 
-Phase 0 — product definition. No code yet.
+Phase 1 — core RAG in progress (`feat/phase-1-core-rag`).
+
+## Local setup
+
+```bash
+make db-up && make migrate   # Postgres 17 + pgvector on localhost:54329
+uv sync --all-packages
+make test
+```
+
+Configuration is read from environment variables or a `.env` file at the repo root
+(create it yourself; it is git-ignored). Defaults work for local development except the
+LLM key:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | `postgresql://tubelore:tubelore@localhost:54329/tubelore` | |
+| `DATABASE_URL_TEST` | `postgresql://tubelore:tubelore@localhost:54329/tubelore_test` | integration tests skip when unreachable |
+| `GEMINI_API_KEY` | — | required for answers; free key at https://aistudio.google.com/apikey |
+| `LLM_MODEL` | `gemini/gemini-flash-latest` | any LiteLLM model id |
+| `EMBEDDING_MODEL` | `google/embeddinggemma-300m` | local, via fastembed |
+| `EMBEDDING_DIM` | `768` | must match the `chunks.embedding` column |
+| `BRAIN_URL` | `http://localhost:8001` | used by the gateway |
+| `BRAIN_INTERNAL_TOKEN` | `change-me` | shared secret gateway → brain |
 
 ## Why this exists
 

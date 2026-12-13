@@ -1,0 +1,48 @@
+name: tubelore
+
+x-dbmate: &dbmate
+  image: ghcr.io/amacneil/dbmate
+  volumes:
+    - ./db/migrations:/db/migrations:ro
+  depends_on:
+    db:
+      condition: service_healthy
+  profiles: ["tools"]
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    ports:
+      - "54329:5432"
+    environment:
+      POSTGRES_USER: tubelore
+      POSTGRES_PASSWORD: tubelore
+      POSTGRES_DB: tubelore
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tubelore -d tubelore_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot services: `make migrate` runs both.
+  migrate:
+    <<: *dbmate
+    command: up
+    environment:
+      DBMATE_MIGRATIONS_DIR: /db/migrations
+      DBMATE_NO_DUMP_SCHEMA: "true"
+      DATABASE_URL: postgres://tubelore:tubelore@db:5432/tubelore?sslmode=disable
+
+  migrate-test:
+    <<: *dbmate
+    command: up
+    environment:
+      DBMATE_MIGRATIONS_DIR: /db/migrations
+      DBMATE_NO_DUMP_SCHEMA: "true"
+      DATABASE_URL: postgres://tubelore:tubelore@db:5432/tubelore_test?sslmode=disable
+
+volumes:
+  pgdata:
