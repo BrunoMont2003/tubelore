@@ -78,6 +78,8 @@ class MarkerParser:
         self._skip_tail = ""  # a `]` that may be the first half of the closing `]]`
 
     def feed(self, text: str) -> list[str | Marker]:
+        # Some models (gpt-oss) cite with lenticular brackets: treat 【n: "q"】 as [[n: "q"]].
+        text = text.replace("【", "[[").replace("】", "]]")
         data, self._buf = self._buf + text, ""
         out: list[str | Marker] = []
         while data:

@@ -119,3 +119,16 @@ async def test_llm_error_propagates(n):
     llm = FakeLLM(["x"], error=RuntimeError("boom"))
     with pytest.raises(RuntimeError):
         _ = [e async for e in stream_answer(llm, "m", [chunk()], [])]
+
+
+def test_parser_accepts_fullwidth_lenticular_markers():
+    # gpt-oss style models cite with 【n: "quote"】 instead of [[n: "quote"]].
+    p = MarkerParser()
+    parts = p.feed('Dice algo 【1: "porque es la ') + p.feed('estrategia más sencilla"】 y más.')
+    parts += p.flush()
+    assert parts == [
+        "Dice algo ",
+        Marker(1, "porque es la estrategia más sencilla"),
+        " y más.",
+    ]
+    assert not any("【" in x or "】" in x for x in parts if isinstance(x, str))

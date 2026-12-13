@@ -52,7 +52,7 @@ uv run python -m tubelore_evals run --workspace <workspace-id> --dataset phase1
 
 # plus answer metrics: needs the LLM key
 uv run python -m tubelore_evals run --workspace <workspace-id> --dataset phase1 --answers \
-  --judge-model groq/llama-3.3-70b-versatile --delay 2
+  --judge-model groq/openai/gpt-oss-120b --delay 2
 ```
 
 Writes `reports/<dataset>-<UTC timestamp>.json` (config + per-item details, including retrieved
