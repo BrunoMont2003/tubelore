@@ -174,13 +174,13 @@ CLAUDE_BUILTIN_TOOLS = (
     "WebFetch",
     "WebSearch",
     "Task",
+    "Agent",
     "TodoWrite",
     "SlashCommand",
     "PowerShell",
 )
 
 CLAUDE_STREAM_LIMIT = 32 * 1024 * 1024  # one stream-json line (a whole assistant message)
-CLAUDE_STDERR_KEEP = 300
 CLAUDE_PREFIX = "cli:claude"
 
 
@@ -194,12 +194,16 @@ def _split_messages(messages: list[dict[str, str]]) -> tuple[str, str]:
     return system, prompt
 
 
+def _killpg(proc: asyncio.subprocess.Process) -> None:
+    # The CLI runs in its own session, so its pid is the group id of all its descendants.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
 def _kill(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)  # own session: also takes children with it
-    except (ProcessLookupError, PermissionError):
+    # Always signal the group: the leader may have exited while descendants linger.
+    _killpg(proc)
+    if proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
 
@@ -210,7 +214,8 @@ def _classify(text: str, status: Any = None) -> LLMError:
         return RateLimited("claude CLI: rate limited (429)")
     if status == 401 or any(s in low for s in ("/login", "api key", "authenticat", "401")):
         return LLMError("claude CLI: not logged in; run `claude` once and complete /login")
-    return LLMError(f"claude CLI error: {text.strip()[:CLAUDE_STDERR_KEEP]}")
+    # Never include CLI text: it can echo prompt contents (untrusted transcripts).
+    return LLMError("claude CLI error (unclassified); run the CLI manually to inspect")
 
 
 class ClaudeCliClient(_Completes):
@@ -293,7 +298,6 @@ class ClaudeCliClient(_Completes):
                 raise LLMError(f"claude CLI could not start: {type(e).__name__}") from e
             helpers: list[asyncio.Task] = []
             try:
-                stderr_buf = bytearray()
 
                 async def feed_stdin() -> None:
                     try:
@@ -304,13 +308,23 @@ class ClaudeCliClient(_Completes):
                         pass
 
                 async def drain_stderr() -> None:
-                    while chunk := await proc.stderr.read(4096):
-                        if len(stderr_buf) < 4096:
-                            stderr_buf.extend(chunk)
+                    # Read and discard: stderr may echo prompt text, so it never reaches errors.
+                    while await proc.stderr.read(4096):
+                        pass
+
+                async def reap_group_on_exit() -> None:
+                    # Descendants that inherited stdout/stderr would keep the pipes open (and
+                    # the read loop blocked) after the CLI itself exits; kill its whole group.
+                    # `proc.wait()` cannot be used: asyncio resolves it only once every pipe
+                    # closes, while `returncode` is set as soon as the CLI exits.
+                    while proc.returncode is None:
+                        await asyncio.sleep(0.1)
+                    _killpg(proc)
 
                 helpers = [
                     asyncio.create_task(feed_stdin()),
                     asyncio.create_task(drain_stderr()),
+                    asyncio.create_task(reap_group_on_exit()),
                 ]
                 try:
                     async with asyncio.timeout(self.timeout_s):
@@ -321,8 +335,7 @@ class ClaudeCliClient(_Completes):
                 except TimeoutError:
                     raise LLMError(f"claude CLI timed out after {self.timeout_s:g}s") from None
                 if rc != 0:
-                    detail = stderr_buf.decode(errors="replace")
-                    raise LLMError(f"claude CLI exited with code {rc}: {detail.strip()[:200]}")
+                    raise LLMError(f"claude CLI exited with code {rc}")
             finally:
                 _kill(proc)
                 for t in helpers:

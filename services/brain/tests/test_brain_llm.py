@@ -395,3 +395,53 @@ async def test_claude_cancel_kills_process(fake_claude):
 
 def test_module_exposes_names():
     assert llm.LLMDelta and llm.LLMClient
+
+
+def _install_cli(monkeypatch, tmp_path, body: str) -> None:
+    bin_dir = tmp_path / "lingerbin"
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body))
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+async def test_claude_kills_lingering_descendants(monkeypatch, tmp_path):
+    pidfile = tmp_path / "child.pid"
+    _install_cli(
+        monkeypatch,
+        tmp_path,
+        f"""\
+        import subprocess, sys
+        sys.stdin.read()
+        # A descendant that inherits stdout keeps the pipe open after the CLI exits.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1000)"])
+        open({str(pidfile)!r}, "w").write(str(child.pid))
+        sys.exit(3)
+        """,
+    )
+    start = time.monotonic()
+    with pytest.raises(LLMError):
+        await collect(ClaudeCliClient(timeout_s=5))
+    assert time.monotonic() - start < 4
+    await asyncio.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+
+
+async def test_claude_error_never_echoes_prompt(monkeypatch, tmp_path):
+    _install_cli(
+        monkeypatch,
+        tmp_path,
+        """\
+        import json, sys
+        sys.stderr.write(sys.stdin.read())
+        print(json.dumps({"type": "result", "is_error": True, "result": "SECRET-PROMPT-MARKER"}))
+        sys.exit(3)
+        """,
+    )
+    messages = [{"role": "user", "content": "SECRET-PROMPT-MARKER transcript"}]
+    with pytest.raises(LLMError) as exc:
+        await ClaudeCliClient(timeout_s=5).complete(model="cli:claude", messages=messages)
+    assert "SECRET-PROMPT-MARKER" not in str(exc.value)
+    assert "3" in str(exc.value) or "error" in str(exc.value)
