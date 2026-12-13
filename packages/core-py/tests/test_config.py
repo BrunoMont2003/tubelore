@@ -69,3 +69,18 @@ def test_default_llm_model_is_a_groq_model_that_follows_the_citation_format():
     from tubelore_core.config import DEFAULT_LLM_MODEL
 
     assert DEFAULT_LLM_MODEL == "groq/qwen/qwen3.8-27b"
+
+
+def test_transcript_provider_defaults_to_free_ytdlp(monkeypatch):
+    from tubelore_core.config import Settings
+
+    monkeypatch.delenv("TRANSCRIPT_PROVIDER", raising=False)
+    monkeypatch.delenv("SUPADATA_API_KEY", raising=False)
+    s = Settings(_env_file=None)
+    assert s.transcript_provider == "ytdlp"
+    assert s.supadata_api_key.get_secret_value() == ""
+    monkeypatch.setenv("TRANSCRIPT_PROVIDER", "supadata")
+    monkeypatch.setenv("SUPADATA_API_KEY", "sk-x")
+    s = Settings(_env_file=None)
+    assert s.transcript_provider == "supadata"
+    assert "sk-x" not in repr(s)

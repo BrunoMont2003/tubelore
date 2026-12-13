@@ -14,6 +14,7 @@ from tubelore_core.models import VideoState
 from tubelore_worker import pipeline, runner
 from tubelore_worker.pipeline import Deps, WorkerConfig
 from tubelore_worker.sponsorblock import HttpSponsorBlock
+from tubelore_worker.transcripts import make_transcript_provider
 from tubelore_worker.youtube import SourceRef, YtDlpCaptionFetcher, YtDlpLister, parse_ref
 
 app = typer.Typer(help="Tubelore ingestion worker.", no_args_is_help=True)
@@ -25,13 +26,20 @@ app.add_typer(source_app, name="source")
 
 def build_deps() -> Deps:
     settings = get_settings()
-    return Deps(
+    deps = Deps(
         lister=YtDlpLister(),
         fetcher=YtDlpCaptionFetcher(),
         sponsorblock=HttpSponsorBlock(),
         embedder=make_embedder(settings.embedding_model, settings.embedding_dim),
         config=WorkerConfig(),
     )
+    deps.transcripts = make_transcript_provider(
+        settings.transcript_provider,
+        settings.supadata_api_key.get_secret_value(),
+        deps.fetcher,
+        deps.polite_sleep,
+    )
+    return deps
 
 
 def _fail(message: str, code: int = 1) -> typer.Exit:
