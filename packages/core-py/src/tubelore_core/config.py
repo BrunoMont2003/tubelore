@@ -1,10 +1,19 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
+from dotenv import load_dotenv
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+
+# Groq model used when LLM_MODEL is unset (LiteLLM id). Easy to change in one place.
+DEFAULT_LLM_MODEL = "groq/llama-3.3-70b-versatile"
+
+
+def _env_path() -> Path:
+    return REPO_ROOT / ".env"
 
 
 class Settings(BaseSettings):
@@ -14,12 +23,25 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://tubelore:tubelore@localhost:54329/tubelore"
     database_url_test: str = "postgresql://tubelore:tubelore@localhost:54329/tubelore_test"
-    gemini_api_key: SecretStr = SecretStr("")
-    llm_model: str = "gemini/gemini-flash-latest"
+    # LiteLLM id (`groq/...`, `openrouter/...`, `gemini/...`) or a CLI harness (`cli:claude`).
+    llm_model: str = DEFAULT_LLM_MODEL
+    # Optional generic key/base passed to LiteLLM; provider-specific variables
+    # (GROQ_API_KEY, OPENROUTER_API_KEY, ...) are picked up by LiteLLM itself.
+    llm_api_key: SecretStr = SecretStr("")
+    llm_api_base: str = ""
+    llm_cli_timeout_s: float = 300.0
     embedding_model: str = "google/embeddinggemma-300m"
     embedding_dim: int = 768
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
+
+    def __init__(self, **values: Any):
+        # pydantic-settings reads the env file into fields but does not export it, so LiteLLM
+        # would never see provider keys. Export it without overriding variables already set.
+        env_file = values.setdefault("_env_file", _env_path())
+        if env_file is not None:
+            load_dotenv(env_file, override=False)
+        super().__init__(**values)
 
 
 @lru_cache

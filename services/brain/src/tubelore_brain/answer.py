@@ -8,10 +8,22 @@ Raw markers never reach the user: a verified marker becomes an inline `[k]` refe
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from tubelore_brain.citations import verify
+from tubelore_brain.llm import LiteLLMClient, LLMClient, LLMDelta
 from tubelore_brain.retrieval import RetrievedChunk
+
+__all__ = [
+    "LLMClient",
+    "LLMDelta",
+    "LiteLLMClient",
+    "Marker",
+    "MarkerParser",
+    "NO_ANSWER_TEXT",
+    "build_messages",
+    "stream_answer",
+]
 
 # Open marker buffered longer than this is discarded (and counted as dropped), never shown.
 MAX_MARKER_LEN = 600
@@ -34,38 +46,6 @@ Context:
 """
 
 _MARKER = re.compile(r"\[\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]\]", re.DOTALL)
-
-
-@dataclass(frozen=True)
-class LLMDelta:
-    text: str = ""
-    usage: dict[str, Any] | None = None
-
-
-class LLMClient(Protocol):
-    def stream(self, *, model: str, messages: list[dict[str, str]]) -> AsyncIterator[LLMDelta]: ...
-
-
-class LiteLLMClient:
-    async def stream(
-        self, *, model: str, messages: list[dict[str, str]]
-    ) -> AsyncIterator[LLMDelta]:
-        from litellm import acompletion
-
-        response = await acompletion(
-            model=model,
-            messages=messages,
-            stream=True,
-            stream_options={"include_usage": True},
-        )
-        async for part in response:
-            text = part.choices[0].delta.content if part.choices else None
-            usage = getattr(part, "usage", None)
-            if text or usage:
-                yield LLMDelta(
-                    text=text or "",
-                    usage=dict(usage) if usage else None,
-                )
 
 
 def build_messages(

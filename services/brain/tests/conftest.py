@@ -88,3 +88,17 @@ def seed(conn, embedder):
 
 def uid() -> str:
     return uuid.uuid4().hex[:11]
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "live: calls a real local CLI; needs TUBELORE_LIVE_CLAUDE=1")
+
+
+def pytest_collection_modifyitems(config, items):
+    """`live` tests are deselected unless TUBELORE_LIVE_CLAUDE=1."""
+    if os.environ.get("TUBELORE_LIVE_CLAUDE") == "1":
+        return
+    live = [i for i in items if "live" in i.keywords]
+    if live:
+        config.hook.pytest_deselected(items=live)
+        items[:] = [i for i in items if "live" not in i.keywords]

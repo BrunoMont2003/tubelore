@@ -30,7 +30,8 @@ from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
 from tubelore_core.embeddings import FastEmbedEmbedder
 
-from tubelore_brain.answer import NO_ANSWER_TEXT, LiteLLMClient, stream_answer
+from tubelore_brain.answer import NO_ANSWER_TEXT, stream_answer
+from tubelore_brain.llm import LLMConfigError, make_llm_client
 from tubelore_brain.retrieval import hybrid_search
 
 log = logging.getLogger("tubelore_brain")
@@ -123,7 +124,8 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         app.state.settings = cfg
         app.state.pool = pool or make_pool(cfg.database_url)
         app.state.embedder = embedder or FastEmbedEmbedder(cfg.embedding_model, cfg.embedding_dim)
-        app.state.llm = llm or LiteLLMClient()
+        app.state.llm = llm or make_llm_client(cfg)  # unknown provider fails at startup
+        app.state.llm_injected = llm is not None
         if not token_configured(cfg):
             log.warning("BRAIN_INTERNAL_TOKEN is unset or the placeholder; routes return 503")
         try:
@@ -142,6 +144,7 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
     if settings or pool or embedder or llm:
         app.state.settings = settings or get_settings()
         app.state.pool, app.state.embedder, app.state.llm = pool, embedder, llm
+        app.state.llm_injected = llm is not None
 
     app.add_middleware(BearerGuard)
 
@@ -161,6 +164,12 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         if last_user is None:
             raise HTTPException(422, "messages must contain a user message")
         history = [m.model_dump() for m in body.messages]
+        llm_client = state.llm
+        if body.model and not state.llm_injected:
+            try:  # a per-request model may belong to another provider than LLM_MODEL
+                llm_client = make_llm_client(state.settings, model)
+            except LLMConfigError as e:
+                raise HTTPException(422, str(e)) from e
 
         async def events() -> AsyncIterator[dict[str, str]]:
             try:
@@ -171,7 +180,7 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
                     yield _sse("token", {"text": NO_ANSWER_TEXT})
                     yield _sse("done", {"dropped_citations": 0, "retrieved": 0, "usage": None})
                     return
-                async for event, data in stream_answer(state.llm, model, chunks, history):
+                async for event, data in stream_answer(llm_client, model, chunks, history):
                     yield _sse(event, data)
             except Exception:
                 log.exception("answer failed")

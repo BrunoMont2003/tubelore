@@ -39,12 +39,23 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   transcript API.
 - **Rejected:** ingesting from the cloud VM directly (blocked).
 
-## ADR-007: Model-agnostic via LiteLLM + BYOK
+## ADR-007: Model-agnostic via LiteLLM + BYOK (+ local CLI harness)
 
 - **Why:** swap providers by config, use free/cheap tiers by default, let users bring their own
   key so heavy users do not cost the owner money.
 - **Default:** a fast, cheap "flash"-class model for generation and query rewrite; a
   multilingual embedding model. Exact models chosen by eval results, not by hype.
+- **Amended 2026-12-13 (provider-agnostic):** no provider is assumed. `LLM_MODEL` selects any
+  LiteLLM id (`groq/`, `openrouter/`, `gemini/`, `openai/`, `anthropic/`, `ollama/`...), each
+  using its standard key variable (the repo-root env file is exported to the environment, never
+  overriding existing variables) or the optional `LLM_API_KEY`/`LLM_API_BASE`. Default: Groq.
+  One abstraction (`tubelore_brain.llm.make_llm_client`) serves the brain and the evals.
+- **CLI harness provider:** `cli:claude[:<model>]` runs the locally installed Claude Code
+  headless to use the owner's own subscription (`cli:codex`/`cli:gemini` are reserved). The
+  prompt carries untrusted transcript text, so the CLI runs with all tools, MCP, slash commands
+  and settings disabled, no session persistence, an empty temp cwd, a minimal environment
+  (no secrets), the prompt on stdin (no shell) and a timeout/kill. Personal/self-host only:
+  never on the hosted multi-user deployment (subscription terms; one login for everyone).
 - **Note:** transcripts are public data, so free tiers that train on inputs are acceptable for
   ingestion; user questions go through the user's key when BYOK is set.
 
