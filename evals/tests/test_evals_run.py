@@ -271,3 +271,28 @@ def test_answer_row_retries_rate_limited_answers():
     assert row["error"] is None
     assert row["answered"] and row["emitted"] == 1
     assert FlakyLLM.calls == 2 and len(sleeps) == 1
+
+
+def test_judge_sees_citation_numbers_separately_from_context_excerpts():
+    from tubelore_brain.retrieval import RetrievedChunk
+    from tubelore_evals.runner import build_judge_messages
+
+    chunks = [
+        RetrievedChunk(
+            id=f"c{i}",
+            text=f"texto del fragmento {i}",
+            segments=[],
+            start_s=0.0,
+            video_youtube_id="v",
+            title="T",
+            published_at=None,
+        )
+        for i in range(3)
+    ]
+    citations = [{"n": 1, "quote": "texto del fragmento 2"}]
+    msgs = build_judge_messages("¿Qué?", chunks, "Dice algo [1].", citations)
+    user = msgs[-1]["content"]
+    # Excerpts are lettered so "[1]" in the answer cannot be confused with an excerpt number.
+    assert "Excerpt A" in user and "Excerpt C" in user and "[1]\n" not in user.split("Answer:")[0]
+    assert '[1] "texto del fragmento 2"' in user
+    assert "citation list" in msgs[0]["content"].lower()

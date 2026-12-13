@@ -24,19 +24,42 @@ from tubelore_evals.metrics import (
 
 JUDGE_SYSTEM_PROMPT = """\
 You check whether an answer is faithful to the context it was given.
-The answer is faithful when every factual claim in it is supported by the context, with no \
-outside knowledge and no invented details. Answer relevance does not matter, only support.
+The answer is faithful when every factual claim in it is supported by the context excerpts, \
+with no outside knowledge and no invented details. Answer relevance does not matter, only support.
+Bracketed numbers like [1] in the answer refer to the citation list after the answer (verbatim \
+caption quotes), not to the excerpt letters. A claim is supported if any excerpt states it.
 Reply with JSON only: {"faithful": true|false, "reason": "<one short sentence>"}"""
 
 JUDGE_USER_PROMPT = """\
 Question:
 {question}
 
-Context:
+Context excerpts:
 {context}
 
 Answer:
-{answer}"""
+{answer}
+
+Citation list:
+{citations}"""
+
+
+def build_judge_messages(
+    question: str, chunks: list[RetrievedChunk], answer: str, citations: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """Judge input. Excerpts are lettered (A, B, ...) so the answer's citation numbers, which
+    follow first-appearance order, are never mistaken for excerpt positions."""
+    context = "\n\n".join(f"Excerpt {chr(ord('A') + i)}:\n{c.text}" for i, c in enumerate(chunks))
+    cited = "\n".join(f'[{c["n"]}] "{c["quote"]}"' for c in citations) or "(none)"
+    return [
+        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": JUDGE_USER_PROMPT.format(
+                question=question, context=context, answer=answer, citations=cited
+            ),
+        },
+    ]
 
 
 def chunk_end(chunk: RetrievedChunk) -> float:
@@ -160,16 +183,7 @@ def answer_row(
     )
     if not row["answered"]:
         return row
-    context = "\n\n".join(f"[{i}]\n{c.text}" for i, c in enumerate(chunks, start=1))
-    messages = [
-        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": JUDGE_USER_PROMPT.format(
-                question=item.question, context=context, answer=text
-            ),
-        },
-    ]
+    messages = build_judge_messages(item.question, chunks, text, citations)
     try:
         raw = call_with_retries(
             lambda: judge.complete(model=judge_model, messages=messages),
