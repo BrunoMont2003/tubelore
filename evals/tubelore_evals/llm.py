@@ -1,6 +1,7 @@
 """Blocking LLM completion used by the question generator and the faithfulness judge."""
 
 import asyncio
+import re
 import time
 from collections.abc import Callable
 from typing import Protocol
@@ -33,6 +34,9 @@ def make_completer(settings: Settings, model: str | None = None) -> ClientComple
     return ClientCompleter(make_llm_client(settings, model))
 
 
+_RETRY_AFTER = re.compile(r"try again in ([0-9.]+)s", re.IGNORECASE)
+
+
 def call_with_retries[T](
     fn: Callable[[], T],
     *,
@@ -40,12 +44,17 @@ def call_with_retries[T](
     base_delay: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> T:
-    """Call `fn`, retrying only on `RateLimited` with exponential backoff (base, 2x, 4x...)."""
+    """Call `fn`, retrying only on `RateLimited` with exponential backoff (base, 2x, 4x...).
+
+    When the provider says how long to wait ("try again in 9.9s"), wait at least that long.
+    """
     for attempt in range(retries + 1):
         try:
             return fn()
-        except RateLimited:
+        except RateLimited as e:
             if attempt == retries:
                 raise
-            sleep(base_delay * 2**attempt)
+            hinted = _RETRY_AFTER.search(str(e))
+            wait = base_delay * 2**attempt
+            sleep(max(wait, float(hinted.group(1)) + 0.5) if hinted else wait)
     raise AssertionError("unreachable")

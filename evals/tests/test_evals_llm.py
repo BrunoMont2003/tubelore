@@ -81,3 +81,16 @@ def test_make_completer_dispatches_on_model():
     assert isinstance(make_completer(s, "cli:claude:sonnet").client, ClaudeCliClient)
     with pytest.raises(ValueError):
         make_completer(s, "bogus")
+
+
+def test_call_with_retries_honors_provider_retry_after():
+    calls, sleeps = [], []
+
+    def fn():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RateLimited("Rate limit reached ... Please try again in 9.968571428s. Need more")
+        return "ok"
+
+    assert call_with_retries(fn, retries=3, base_delay=2.0, sleep=sleeps.append) == "ok"
+    assert len(sleeps) == 1 and sleeps[0] >= 9.96

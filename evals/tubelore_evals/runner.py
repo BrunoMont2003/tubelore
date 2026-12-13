@@ -139,7 +139,12 @@ def answer_row(
         row["text"] = "(nothing retrieved)"
         return row
     try:
-        text, citations, done = asyncio.run(_collect_answer(llm, llm_model, item.question, chunks))
+        text, citations, done = call_with_retries(
+            lambda: asyncio.run(_collect_answer(llm, llm_model, item.question, chunks)),
+            retries=retries,
+            base_delay=2.0,
+            sleep=sleep,
+        )
     except Exception as e:  # one failing item must not lose the whole run
         row["error"] = f"answer failed: {type(e).__name__}: {e}"
         return row

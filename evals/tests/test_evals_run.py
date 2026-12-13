@@ -224,3 +224,50 @@ def test_write_report_and_markdown(world, conn, embedder, tmp_path):
     assert "| hit@1 |" in md and "| MRR |" in md
     assert "same-language" in md and "cross-lingual" in md
     assert "fake" in md
+
+
+def test_answer_row_retries_rate_limited_answers():
+    from tubelore_brain.llm import RateLimited as BrainRateLimited
+    from tubelore_brain.retrieval import RetrievedChunk
+    from tubelore_evals.runner import answer_row
+
+    segments = [seg(10.0, "porque es la estrategia más sencilla de todas")]
+    chunk = RetrievedChunk(
+        id="c1",
+        text=segments[0]["text"],
+        segments=segments,
+        start_s=10.0,
+        video_youtube_id="v1",
+        title="T",
+        published_at=None,
+    )
+    item = GoldenItem(
+        id="q1",
+        question="¿Por qué?",
+        question_lang="es",
+        source_channel="@x",
+        expected_video_id="v1",
+        expected_start_s=0,
+        expected_end_s=60,
+        kind="synthetic",
+        notes="",
+    )
+
+    class FlakyLLM:
+        calls = 0
+
+        async def stream(self, **kw):
+            FlakyLLM.calls += 1
+            if FlakyLLM.calls == 1:
+                raise BrainRateLimited("try again in 0.01s")
+            yield LLMDelta(text='Es sencilla [[1: "porque es la estrategia más sencilla"]].')
+
+    class Judge:
+        def complete(self, **kw):
+            return '{"faithful": true, "reason": "ok"}'
+
+    sleeps = []
+    row = answer_row(item, [chunk], FlakyLLM(), "m", Judge(), "j", retries=3, sleep=sleeps.append)
+    assert row["error"] is None
+    assert row["answered"] and row["emitted"] == 1
+    assert FlakyLLM.calls == 2 and len(sleeps) == 1
