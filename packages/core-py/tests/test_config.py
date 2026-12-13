@@ -5,7 +5,16 @@ from tubelore_core.config import DEFAULT_LLM_MODEL, Settings, get_settings
 
 
 def test_defaults(monkeypatch):
-    for k in ("DATABASE_URL", "EMBEDDING_DIM", "LLM_MODEL", "BRAIN_URL"):
+    # Settings() exports the developer's .env into os.environ, so clear every overridable var.
+    for k in (
+        "DATABASE_URL",
+        "EMBEDDING_DIM",
+        "EMBEDDING_MODEL",
+        "LLM_MODEL",
+        "LLM_API_BASE",
+        "LLM_API_KEY",
+        "BRAIN_URL",
+    ):
         monkeypatch.delenv(k, raising=False)
     s = Settings(_env_file=None)
     assert s.embedding_dim == 768

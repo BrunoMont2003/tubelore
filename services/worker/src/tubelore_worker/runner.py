@@ -31,6 +31,46 @@ class MaxCooldownsReached(Exception):
         self.cooldowns = cooldowns
 
 
+_FAIR_INGEST_CLAIM = """
+update jobs set state = 'running', locked_at = now(), updated_at = now(),
+       attempts = attempts + 1
+where id = (
+  select j.id from jobs j
+  left join source_videos sv on sv.video_id = (j.payload->>'video_id')::uuid
+  where j.kind = %(kind)s
+    and ((j.state = 'queued' and j.run_after <= now())
+         or (j.state = 'running'
+             and j.locked_at < now() - make_interval(secs => %(stale)s)))
+  order by (
+    select count(*) from source_videos s2 join videos v on v.id = s2.video_id
+    where s2.source_id = sv.source_id and v.state = 'indexed'
+  ), j.id
+  for update of j skip locked
+  limit 1
+)
+returning id, kind, payload, attempts
+"""
+
+
+def claim_next(conn: psycopg.Connection, kinds: list[str]) -> queue.Job | None:
+    """Claim the next job: source syncs first, then ingestion round-robin across sources.
+
+    Ingestion goes to the source with the fewest indexed videos (ties: FIFO, which is the
+    listing's newest-first order), so every channel becomes searchable early instead of one
+    big channel starving the rest.
+    """
+    if SYNC_SOURCE in kinds and (job := queue.claim(conn, [SYNC_SOURCE])):
+        return job
+    if INGEST_VIDEO in kinds:
+        row = conn.execute(
+            _FAIR_INGEST_CLAIM, {"kind": INGEST_VIDEO, "stale": queue.DEFAULT_STALE_AFTER_S}
+        ).fetchone()
+        if row:
+            return queue.Job(*row)
+    others = [k for k in kinds if k not in (SYNC_SOURCE, INGEST_VIDEO)]
+    return queue.claim(conn, others) if others else None
+
+
 def requeue(conn: psycopg.Connection, job_id: int, delay_s: float = 0.0, error: str = "") -> None:
     """Put a claimed job back to `queued` without consuming the attempt `claim` counted."""
     conn.execute(
@@ -70,7 +110,7 @@ def run_jobs(
     consecutive = 0
     cooldowns = 0
     while max_jobs is None or processed < max_jobs:
-        job = queue.claim(conn, kinds or DEFAULT_KINDS)
+        job = claim_next(conn, kinds or DEFAULT_KINDS)
         if job is None:
             if once:
                 break
