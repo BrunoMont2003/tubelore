@@ -29,6 +29,10 @@ def generate(
         str | None, typer.Option(help="LiteLLM id or cli:claude (default: LLM_MODEL).")
     ] = None,
     database_url: Annotated[str | None, typer.Option(help="Default: DATABASE_URL.")] = None,
+    channel: Annotated[
+        list[str] | None,
+        typer.Option(help="Only this channel source ref, e.g. @Tom.Bidgood (repeatable)."),
+    ] = None,
 ) -> None:
     from tubelore_evals.generate import generate_items
 
@@ -43,6 +47,7 @@ def generate(
             seed=seed,
             delay=delay,
             retries=retries,
+            channels=channel or None,
         )
     path = EVALS_DIR / "datasets" / f"{dataset}.jsonl"
     dump_dataset(path, items)

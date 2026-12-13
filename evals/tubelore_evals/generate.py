@@ -150,10 +150,14 @@ def generate_items(
     retries: int = 4,
     backoff: float = 2.0,
     sleep: Callable[[float], None] = time.sleep,
+    channels: list[str] | None = None,
 ) -> list[GoldenItem]:
-    """~70% of each channel's questions in the chunk's language, ~30% in the other (es<->en)."""
+    """~70% of each channel's questions in the chunk's language, ~30% in the other (es<->en).
+
+    `channels` limits generation to those source refs (default: every channel source).
+    """
     items: list[GoldenItem] = []
-    for channel in _channels(conn, workspace_id):
+    for channel in channels or _channels(conn, workspace_id):
         chunks = sample_chunks(conn, workspace_id, channel, per_channel, seed=seed)
         rng = random.Random(f"{seed}:{channel}:langs")
         cross = set(rng.sample(range(len(chunks)), round(CROSS_LINGUAL_SHARE * len(chunks))))
