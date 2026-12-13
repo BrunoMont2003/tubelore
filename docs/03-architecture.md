@@ -1,0 +1,157 @@
+# 03 — Architecture
+
+## System overview
+
+```mermaid
+graph LR
+  subgraph Clients
+    W[Web app<br/>React + TS]
+    T[Telegram]
+    M[MCP clients<br/>Phase 3]
+  end
+
+  subgraph Edge["Gateway — Node.js + TS (Hono)"]
+    API[REST API + auth]
+    AD[Channel adapters<br/>web / telegram / mcp]
+  end
+
+  subgraph Brain["Brain — Python (FastAPI)"]
+    RAG[Retrieval + answer agent]
+    CIT[Citation verifier]
+  end
+
+  subgraph Worker["Ingestion worker — Python<br/>runs on a residential IP"]
+    ING[list videos → captions → strip ads → chunk → embed]
+  end
+
+  DB[(Postgres<br/>pgvector + FTS + job queue)]
+  LLM[[LLM + embedding providers<br/>via LiteLLM]]
+  LF[[Langfuse traces]]
+
+  W -->|HTTPS + SSE| API
+  T -->|webhook| AD
+  M --> AD
+  API --> AD
+  AD -->|internal HTTP, SSE| RAG
+  RAG --> CIT
+  RAG --> DB
+  ING -->|pull jobs, write chunks| DB
+  RAG --> LLM
+  ING --> LLM
+  RAG --> LF
+```
+
+## Components and responsibilities
+
+| Component | Language | Owns | Does NOT own |
+| --- | --- | --- | --- |
+| `apps/web` | React + TypeScript (Vite, TanStack Router/Query, shadcn/ui) | UI, workspace management, chat UI | Business rules |
+| `apps/gateway` | Node.js + TypeScript (Hono) | Auth (JWT verify), workspaces/sources CRUD, quotas, conversations, **channel adapters**, Telegram webhook | Retrieval, LLM calls |
+| `services/brain` | Python (FastAPI) | Retrieval, answer generation, citation verification, evals | Users, auth, channels |
+| `services/worker` | Python | Ingestion pipeline, scheduled sync | Serving queries |
+| Postgres | — | Relational data, vectors (pgvector), full-text (tsvector), job queue | — |
+
+The gateway is the only public API. The brain is private and stateless; it receives
+`{workspace_id, conversation history, question, model config}` and streams back tokens and
+citations. This keeps every channel adapter a thin translator.
+
+## Channel adapter contract
+
+Every adapter maps its platform to one internal call:
+
+```ts
+interface ChannelAdapter {
+  // platform event -> normalized message
+  parseInbound(event: unknown): Promise<InboundMessage | null>;
+  // normalized streamed answer -> platform output (edit message, SSE, MCP result...)
+  deliver(target: DeliveryTarget, answer: AsyncIterable<AnswerEvent>): Promise<void>;
+}
+
+type AnswerEvent =
+  | { type: "token"; text: string }
+  | { type: "citation"; citation: Citation }
+  | { type: "done"; usage: Usage };
+```
+
+Adding WhatsApp later = one new adapter + one webhook route. Zero changes in the brain.
+
+## Ingestion pipeline (worker)
+
+1. **List videos** — YouTube Data API v3 (`playlistItems` on the uploads playlist, ~1 quota
+   unit per 50 videos, 10k units/day free). Official and stable.
+2. **Fetch captions** — `yt-dlp` json3 captions: creator subtitles > auto captions.
+3. **Fallback transcription** — hosted Whisper (Groq) or local `faster-whisper` when no
+   captions exist.
+4. **Strip sponsor reads** — SponsorBlock API; segments removed before chunking.
+5. **Chunk** — merge caption segments into ~60 s windows with ~10 s overlap; keep the
+   original segment list (start, end, text) inside each chunk.
+6. **Embed** — multilingual embedding model behind an interface.
+7. **Index** — insert chunks with `embedding vector` and `tsv tsvector` (`simple` config).
+
+Each video moves through a state machine (`pending → captions → cleaned → indexed | failed`),
+so jobs are idempotent and resumable.
+
+**Why the worker runs on a residential IP:** YouTube blocks caption requests from cloud
+provider IPs. The worker *pulls* jobs from Postgres (`SELECT ... FOR UPDATE SKIP LOCKED`), so
+it can run on a home machine at zero cost. A rotating residential proxy is the paid fallback.
+
+## Query pipeline (brain)
+
+1. **Rewrite** — turn the latest message + history into a standalone query (cheap model).
+2. **Hybrid retrieve** — pgvector cosine top-k + Postgres full-text top-k, restricted to the
+   workspace's videos, fused with Reciprocal Rank Fusion.
+3. **Rerank (optional)** — LLM or cross-encoder rerank of top ~30 → top 8.
+4. **Generate** — the model answers using only the provided chunks and must cite as
+   `[[chunk_id: "exact quote"]]`.
+5. **Verify citations** — fuzzy-match each quote against the chunk's caption segments; on
+   match, snap to that segment's `start` second; on miss, drop the citation and log it.
+6. **Stream** — tokens and verified citations as SSE events.
+
+Agentic mode (Phase 2): the same steps exposed as tools (`search`, `read_video`,
+`list_videos`) in a LangGraph loop for multi-hop questions ("how did their opinion change
+between 2023 and 2026?").
+
+## Data model (first cut)
+
+```text
+users(id, email, created_at)
+workspaces(id, owner_id → users, name, created_at)
+sources(id, workspace_id → workspaces, kind[channel|playlist|video], youtube_id,
+        title, sync_enabled, last_synced_at)
+videos(id, youtube_id UNIQUE, channel_youtube_id, title, published_at,
+       duration_s, language, state, error)
+source_videos(source_id → sources, video_id → videos)          -- many-to-many
+chunks(id, video_id → videos, start_s, end_s, text, segments jsonb,
+       language, embedding vector(N), tsv tsvector)
+conversations(id, workspace_id, channel[web|telegram|mcp], external_ref)
+messages(id, conversation_id, role, content, citations jsonb, usage jsonb)
+channel_links(user_id, provider, external_user_id, linked_at)
+link_tokens(token, user_id, provider, expires_at)               -- Telegram deep links
+api_keys(user_id, provider, encrypted_key)                      -- BYOK
+jobs(...)                                                       -- Postgres queue
+```
+
+`videos` and `chunks` are global (public data indexed once). Workspace isolation happens at
+query time through `source_videos`.
+
+## Security notes
+
+- Gateway verifies Supabase JWTs via JWKS; brain trusts only the gateway (shared secret +
+  private network).
+- Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token`.
+- BYOK keys encrypted at rest (libsodium / AES-GCM with a key outside the DB).
+- Per-user quotas enforced in the gateway before any LLM call.
+
+## Repository layout (planned)
+
+```text
+tubelore/
+  apps/web/            React + TS
+  apps/gateway/        Node + TS (Hono, grammY)
+  services/brain/      Python (FastAPI, LiteLLM, LangGraph)
+  services/worker/     Python (yt-dlp, ingestion)
+  packages/contracts/  OpenAPI spec → generated TS types + Pydantic models
+  evals/               golden datasets + runners
+  infra/               docker-compose, Caddy, migrations
+  docs/
+```

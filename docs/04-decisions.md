@@ -1,0 +1,93 @@
+# 04 — Decisions (ADR log)
+
+Format: decision, why, alternatives rejected, cost impact. Status: accepted unless noted.
+
+## ADR-001: Polyglot — TypeScript gateway + Python brain
+
+- **Why:** AI/RAG ecosystem lives in Python; I/O-heavy webhooks, auth and adapters fit
+  Node/TS. Also mirrors real FDE stacks (React + TS + Node + Python).
+- **Rejected:** all-Python (weaker TS story), all-TS (weaker AI tooling, evals, Whisper).
+- **Cost:** none; both run in one small VM.
+
+## ADR-002: Monorepo — pnpm workspaces + uv
+
+- **Why:** one repo, one CI, shared contracts. `uv` is the fastest Python package manager.
+- **Rejected:** separate repos (contract drift).
+
+## ADR-003: Contract-first API with OpenAPI
+
+- **Why:** FastAPI generates OpenAPI; `openapi-typescript` generates TS types for the gateway.
+  Breaking changes fail CI.
+
+## ADR-004: Postgres + pgvector + full-text as the only datastore
+
+- **Why:** hybrid search (vector + keyword) in one SQL query, transactions across relational
+  and vector data, free tiers available. Scales to millions of chunks with HNSW indexes.
+- **Rejected:** Pinecone/Qdrant/Weaviate (extra service, extra bill, sync problems).
+- **Host:** Supabase free tier (Postgres + pgvector + Auth). Risk: free projects pause after
+  inactivity — the daily sync job keeps it active. Fallback: Neon.
+
+## ADR-005: Postgres-backed job queue
+
+- **Why:** `FOR UPDATE SKIP LOCKED` gives a reliable queue without Redis. Fewer moving parts.
+- **Rejected:** Redis + Celery/BullMQ (extra infra, extra cost).
+
+## ADR-006: Pull-based ingestion worker on a residential IP
+
+- **Why:** YouTube blocks caption fetching from cloud IPs. A worker that pulls jobs can run
+  on a home machine for US$0. Paid fallback: rotating residential proxy, or a hosted
+  transcript API.
+- **Rejected:** ingesting from the cloud VM directly (blocked).
+
+## ADR-007: Model-agnostic via LiteLLM + BYOK
+
+- **Why:** swap providers by config, use free/cheap tiers by default, let users bring their own
+  key so heavy users do not cost the owner money.
+- **Default:** a fast, cheap "flash"-class model for generation and query rewrite; a
+  multilingual embedding model. Exact models chosen by eval results, not by hype.
+- **Note:** transcripts are public data, so free tiers that train on inputs are acceptable for
+  ingestion; user questions go through the user's key when BYOK is set.
+
+## ADR-008: Index public videos once, globally
+
+- **Why:** if 100 users add the same channel, we embed it once. Biggest cost lever.
+
+## ADR-009: Deterministic citations
+
+- **Why:** the main market complaint is wrong timestamps. The LLM selects chunk + quote; code
+  verifies and assigns the timestamp from caption data. Unverifiable citations are dropped.
+
+## ADR-010: Channel adapters behind one Conversation API
+
+- **Why:** "very scalable and decoupled" requirement. Web, Telegram, MCP, WhatsApp are
+  interchangeable translators. Telegram via grammY in the gateway.
+
+## ADR-011: AGPL-3.0 open core
+
+- **Why:** open source maximizes portfolio value and trust; AGPL prevents a closed hosted fork
+  while keeping a future paid hosted tier possible.
+- **Rejected:** MIT (anyone can resell the hosted version), closed source (no portfolio
+  signal).
+
+## ADR-012: Evals and tracing from day one
+
+- **Why:** this is what separates an AI Engineer from "someone who called an API".
+- **How:** golden Q&A sets per test channel; metrics: recall@k, citation validity, timestamp
+  error, faithfulness (LLM judge). Run on every PR in GitHub Actions. Traces in Langfuse
+  (cloud free tier or self-hosted).
+
+## ADR-013: Hosting
+
+- **Web:** Cloudflare Pages (free, commercial use allowed). Rejected Vercel Hobby
+  (non-commercial terms).
+- **Gateway + brain:** one always-on VM with Docker Compose + Caddy (TLS). Primary: Oracle
+  Cloud Always Free ARM. Fallback: Hetzner small VM (~€4–5/month). Rejected scale-to-zero
+  hosts for the gateway: Telegram webhooks need fast responses, cold starts hurt.
+- **Worker:** home machine (ADR-006).
+
+## ADR-014: Hand-built retrieval, LangGraph only for orchestration
+
+- **Why:** chunking, hybrid search, RRF and citation verification are written by hand so they
+  can be explained line by line in an interview. LangGraph is used only for the agentic loop
+  and conversation checkpoints, where it adds real value.
+- **Status:** proposed — revisit after Phase 1 if the plain pipeline is enough.
