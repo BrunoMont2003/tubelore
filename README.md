@@ -64,6 +64,20 @@ and a kill on timeout/cancel. `cli:codex` and `cli:gemini` are not implemented y
 - Tubelore bets on: **open source + self-hostable**, **Spanish/multilingual first**,
   **verified citations**, **chat wherever you already are**, and **a radar of new uploads**.
 
+## Evaluation
+
+Measured with the eval harness in [`evals/`](evals/README.md) on 60 synthetic questions over
+@JMZunzu (30% asked in English about Spanish videos):
+
+| Metric | Value |
+| --- | ---: |
+| Right video in top 8 results | 95% (cross-lingual 94%) |
+| MRR | 0.82 |
+| Answers whose citations point to the right moment (±30 s) | 83% |
+| Citations verified against captions | 85% (unverifiable ones are never shown) |
+
+Why the default embedding model is a free local one: [ADR-015](docs/04-decisions.md#adr-015-local-embeddinggemma-beats-openai-embeddings-on-our-multilingual-eval).
+
 ## Docs
 
 | Doc | What it answers |
