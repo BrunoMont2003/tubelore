@@ -24,6 +24,9 @@ MAX_WINDOW = 3
 MIN_WINDOW_COVERAGE = 0.8
 # Very short quotes ("de la") match almost any window and prove nothing about provenance.
 MIN_QUOTE_WORDS = 4
+# The quote may have at most this many more words than the matched window (ASR differences);
+# more means the model padded it with words that are not in the captions.
+EXTRA_WORDS_TOLERANCE = 1
 
 _NON_WORD = re.compile(r"[^\w]+")
 
@@ -54,17 +57,22 @@ def verify(quote: str, chunk: RetrievedChunk) -> Citation | None:
             score = fuzz.partial_ratio(nq, window)
             if score < MATCH_THRESHOLD:
                 continue
+            if len(nq.split()) > len(window.split()) + EXTRA_WORDS_TOLERANCE:
+                continue
             # best score wins; ties prefer the smallest window, then the earliest
             if best is None or (-score, size, i) < (-best[0], best[1], best[2]):
                 best = (score, size, i)
     if best is None:
         return None
 
-    start = math.floor(segments[best[2]][0])
+    first, size = best[2], best[1]
+    # Show the captions' own words, never the model's.
+    caption_text = " ".join(s["text"].strip() for s in chunk.segments[first : first + size])
+    start = math.floor(segments[first][0])
     return Citation(
         video_youtube_id=chunk.video_youtube_id,
         chunk_id=chunk.id,
-        quote=quote.strip(),
+        quote=caption_text,
         start_s=start,
         url=youtube_url(chunk.video_youtube_id, start),
     )

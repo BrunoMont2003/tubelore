@@ -2,7 +2,7 @@
 
 The model cites as `[[n: "exact quote"]]`, `n` being the 1-based index of a context chunk.
 Raw markers never reach the user: a verified marker becomes an inline `[k]` reference plus a
-`citation` event, an unverifiable one is removed and counted.
+`citation` event, an unverifiable or unterminated one is removed and counted.
 """
 
 import re
@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from tubelore_brain.citations import verify
 from tubelore_brain.retrieval import RetrievedChunk
 
-# Open marker buffered longer than this is assumed not to be a marker and flushed as text.
+# Open marker buffered longer than this is discarded (and counted as dropped), never shown.
 MAX_MARKER_LEN = 600
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
@@ -85,7 +85,10 @@ class Marker:
 
 
 class MarkerParser:
-    """Splits a token stream into plain text and complete `[[n: "quote"]]` markers."""
+    """Splits a token stream into plain text and `[[n: "quote"]]` markers.
+
+    Unterminated or over-length marker text is returned as `Marker(None, raw)`, never as text.
+    """
 
     def __init__(self, max_len: int = MAX_MARKER_LEN):
         self.max_len = max_len
@@ -107,7 +110,7 @@ class MarkerParser:
             end = data.find("]]", 2)
             if end < 0:
                 if len(data) > self.max_len:
-                    out.append(data)
+                    out.append(Marker(None, data))
                 else:
                     self._buf = data
                 break
@@ -118,7 +121,7 @@ class MarkerParser:
 
     def flush(self) -> list[str | Marker]:
         rest, self._buf = self._buf, ""
-        return [rest] if rest else []
+        return [Marker(None, rest)] if rest else []
 
 
 def _citation_event(number: int, citation, chunk: RetrievedChunk) -> dict[str, Any]:

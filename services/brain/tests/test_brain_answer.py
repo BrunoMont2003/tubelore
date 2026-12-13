@@ -49,16 +49,16 @@ def test_parser_marker_split_across_chunks():
     ]
 
 
-def test_parser_max_buffer_flushes_as_text():
+def test_parser_max_buffer_discards_marker_text():
     p = MarkerParser(max_len=20)
     out = p.feed("see [[ this never closes and keeps going") + p.flush()
-    assert "".join(out) == "see [[ this never closes and keeps going"
+    assert out == ["see ", Marker(None, "[[ this never closes and keeps going")]
 
 
-def test_parser_unfinished_marker_at_end_flushed_as_text():
+def test_parser_unfinished_marker_at_end_is_discarded():
     p = MarkerParser()
     assert p.feed('x [[1: "abc') == ["x "]
-    assert p.flush() == ['[[1: "abc']
+    assert p.flush() == [Marker(None, '[[1: "abc')]
 
 
 async def test_stream_replaces_markers_and_emits_citation():
