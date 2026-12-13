@@ -1,0 +1,174 @@
+"""Answer generation: prompt, LLM streaming and citation-marker handling.
+
+The model cites as `[[n: "exact quote"]]`, `n` being the 1-based index of a context chunk.
+Raw markers never reach the user: a verified marker becomes an inline `[k]` reference plus a
+`citation` event, an unverifiable one is removed and counted.
+"""
+
+import re
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from tubelore_brain.citations import verify
+from tubelore_brain.retrieval import RetrievedChunk
+
+# Open marker buffered longer than this is assumed not to be a marker and flushed as text.
+MAX_MARKER_LEN = 600
+
+NO_ANSWER_TEXT = "I found no information about this in this workspace."
+
+SYSTEM_PROMPT = """\
+You answer questions about YouTube videos using ONLY the numbered context chunks below.
+
+Rules:
+- Use only facts stated in the context. Never use outside knowledge.
+- Cite every claim with a marker right after it: [[n: "exact quote"]], where n is the number \
+of the context chunk and the quote is copied verbatim from that chunk's text (a short \
+passage of 5 to 15 words). Never write timestamps or URLs.
+- Reply in the same language as the user's question.
+- If the context does not contain the answer, say so clearly instead of guessing.
+
+Context:
+{context}
+"""
+
+_MARKER = re.compile(r"\[\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]\]", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class LLMDelta:
+    text: str = ""
+    usage: dict[str, Any] | None = None
+
+
+class LLMClient(Protocol):
+    def stream(self, *, model: str, messages: list[dict[str, str]]) -> AsyncIterator[LLMDelta]: ...
+
+
+class LiteLLMClient:
+    async def stream(
+        self, *, model: str, messages: list[dict[str, str]]
+    ) -> AsyncIterator[LLMDelta]:
+        from litellm import acompletion
+
+        response = await acompletion(
+            model=model,
+            messages=messages,
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+        async for part in response:
+            text = part.choices[0].delta.content if part.choices else None
+            usage = getattr(part, "usage", None)
+            if text or usage:
+                yield LLMDelta(
+                    text=text or "",
+                    usage=dict(usage) if usage else None,
+                )
+
+
+def build_messages(
+    chunks: list[RetrievedChunk], history: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    context = "\n\n".join(
+        f"[{i}] (video: {c.title or c.video_youtube_id})\n{c.text}"
+        for i, c in enumerate(chunks, start=1)
+    )
+    return [{"role": "system", "content": SYSTEM_PROMPT.format(context=context)}, *history]
+
+
+@dataclass(frozen=True)
+class Marker:
+    n: int | None  # None: marker-shaped but malformed
+    quote: str
+
+
+class MarkerParser:
+    """Splits a token stream into plain text and complete `[[n: "quote"]]` markers."""
+
+    def __init__(self, max_len: int = MAX_MARKER_LEN):
+        self.max_len = max_len
+        self._buf = ""
+
+    def feed(self, text: str) -> list[str | Marker]:
+        data, self._buf = self._buf + text, ""
+        out: list[str | Marker] = []
+        while data:
+            if not data.startswith("[["):
+                idx = data.find("[[")
+                if idx < 0:
+                    if data.endswith("["):  # may be the first half of "[["
+                        self._buf, data = "[", data[:-1]
+                    out.append(data)
+                    break
+                out.append(data[:idx])
+                data = data[idx:]
+            end = data.find("]]", 2)
+            if end < 0:
+                if len(data) > self.max_len:
+                    out.append(data)
+                else:
+                    self._buf = data
+                break
+            raw, data = data[: end + 2], data[end + 2 :]
+            m = _MARKER.fullmatch(raw)
+            out.append(Marker(int(m.group(1)), m.group(2)) if m else Marker(None, raw))
+        return [p for p in out if p != ""]
+
+    def flush(self) -> list[str | Marker]:
+        rest, self._buf = self._buf, ""
+        return [rest] if rest else []
+
+
+def _citation_event(number: int, citation, chunk: RetrievedChunk) -> dict[str, Any]:
+    return {
+        "n": number,
+        "video_youtube_id": citation.video_youtube_id,
+        "title": chunk.title,
+        "quote": citation.quote,
+        "start_s": int(citation.start_s),
+        "url": citation.url,
+    }
+
+
+async def stream_answer(
+    llm: LLMClient,
+    model: str,
+    chunks: list[RetrievedChunk],
+    history: list[dict[str, str]],
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Yield (event, data) pairs: `token`, `citation`, then `done`. Exceptions propagate."""
+    parser = MarkerParser()
+    numbers: dict[tuple[str, int], int] = {}
+    dropped = 0
+    usage: dict[str, Any] | None = None
+
+    def handle(pieces: list[str | Marker]) -> list[tuple[str, dict[str, Any]]]:
+        nonlocal dropped
+        events: list[tuple[str, dict[str, Any]]] = []
+        for piece in pieces:
+            if isinstance(piece, str):
+                events.append(("token", {"text": piece}))
+                continue
+            chunk = chunks[piece.n - 1] if piece.n and 1 <= piece.n <= len(chunks) else None
+            citation = verify(piece.quote, chunk) if chunk else None
+            if citation is None:
+                dropped += 1
+                continue
+            key = (citation.chunk_id, int(citation.start_s))
+            if key not in numbers:
+                numbers[key] = len(numbers) + 1
+                events.append(("citation", _citation_event(numbers[key], citation, chunk)))
+            events.append(("token", {"text": f"[{numbers[key]}]"}))
+        return events
+
+    async for delta in llm.stream(model=model, messages=build_messages(chunks, history)):
+        if delta.usage:
+            usage = delta.usage
+        if delta.text:
+            for event in handle(parser.feed(delta.text)):
+                yield event
+    for event in handle(parser.flush()):
+        yield event
+    yield "done", {"dropped_citations": dropped, "retrieved": len(chunks), "usage": usage}
