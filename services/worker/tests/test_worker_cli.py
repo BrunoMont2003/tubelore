@@ -84,3 +84,42 @@ def test_help_lists_commands():
     assert res.exit_code == 0
     for word in ("workspace", "source", "run", "status"):
         assert word in res.stdout
+
+
+def _seed_chunk(conn, text="hola mundo", vector_text="otra cosa"):
+    from tubelore_core.embeddings import FakeEmbedder
+
+    vid = conn.execute("insert into videos (youtube_id) values ('vx') returning id").fetchone()[0]
+    conn.execute(
+        "insert into chunks (video_id, ord, start_s, end_s, text, segments, language, embedding) "
+        "values (%s, 0, 0, 1, %s, '[]', 'es', %s)",
+        (vid, text, FakeEmbedder(768).embed_documents([vector_text])[0]),
+    )
+
+
+def test_run_refuses_when_index_uses_another_embedding_model(invoke, conn):
+    from tubelore_core.embeddings import record_embedding_model
+
+    record_embedding_model(conn, "some/other-model")
+    _seed_chunk(conn)
+    result = invoke("run", "--once")
+    assert result.exit_code == 1
+    assert "reindex" in result.stderr
+    assert conn.execute("select count(*) from jobs where state = 'running'").fetchone()[0] == 0
+
+
+def test_reindex_reembeds_every_chunk_and_records_model(invoke, conn):
+    from tubelore_core.config import get_settings
+    from tubelore_core.embeddings import FakeEmbedder, record_embedding_model
+
+    record_embedding_model(conn, "some/other-model")
+    _seed_chunk(conn, text="hola mundo")
+    result = invoke("reindex")
+    assert result.exit_code == 0
+    assert "reindexed 1 chunks" in result.stdout
+    stored = conn.execute("select embedding::text from chunks").fetchone()[0]
+    expected = FakeEmbedder(768).embed_documents(["hola mundo"])[0]
+    got = [float(x) for x in stored.strip("[]").split(",")]
+    assert max(abs(a - b) for a, b in zip(got, expected, strict=True)) < 1e-5
+    meta = conn.execute("select value from app_meta where key = 'embedding_model'").fetchone()
+    assert meta == (get_settings().embedding_model,)

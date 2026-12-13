@@ -3,7 +3,12 @@ from tubelore_core.models import Chunk, Citation, Segment, VideoState
 
 def test_video_state_values_match_sql():
     assert {s.value for s in VideoState} == {
-        "pending", "captions", "cleaned", "indexed", "failed", "no_captions",
+        "pending",
+        "captions",
+        "cleaned",
+        "indexed",
+        "failed",
+        "no_captions",
     }
     assert VideoState.PENDING == "pending"
 

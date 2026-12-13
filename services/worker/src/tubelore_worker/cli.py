@@ -3,7 +3,12 @@ from typing import Annotated
 import typer
 from tubelore_core.config import get_settings
 from tubelore_core.db import connect
-from tubelore_core.embeddings import FastEmbedEmbedder
+from tubelore_core.embeddings import (
+    EmbeddingModelMismatch,
+    check_embedding_model,
+    make_embedder,
+    record_embedding_model,
+)
 from tubelore_core.models import VideoState
 
 from tubelore_worker import pipeline, runner
@@ -24,7 +29,7 @@ def build_deps() -> Deps:
         lister=YtDlpLister(),
         fetcher=YtDlpCaptionFetcher(),
         sponsorblock=HttpSponsorBlock(),
-        embedder=FastEmbedEmbedder(settings.embedding_model, settings.embedding_dim),
+        embedder=make_embedder(settings.embedding_model, settings.embedding_dim),
         config=WorkerConfig(),
     )
 
@@ -98,6 +103,10 @@ def run(
     deps.config.cooldown_factor = cooldown_factor
     deps.config.cooldown_cap_s = cooldown_cap
     with connect(ctx.obj) as conn:
+        try:  # never write vectors from a different model next to the stored ones
+            check_embedding_model(conn, get_settings().embedding_model)
+        except EmbeddingModelMismatch as e:
+            raise _fail(str(e)) from None
         try:
             n = runner.run_jobs(
                 conn,
@@ -115,6 +124,42 @@ def run(
             )
             return
     typer.echo(f"processed {n} jobs")
+
+
+@app.command()
+def reindex(
+    ctx: typer.Context,
+    batch: int = typer.Option(256, "--batch", min=1, help="Chunks embedded per request."),
+) -> None:
+    """Re-embed every stored chunk with EMBEDDING_MODEL (no YouTube requests)."""
+    deps = build_deps()
+    model = get_settings().embedding_model
+    with connect(ctx.obj) as conn:
+        # Marks the index as mid-migration: if this stops halfway, run/brain keep refusing
+        # until a reindex completes.
+        record_embedding_model(conn, f"reindexing:{model}")
+        total = 0
+        last_id = None
+        while True:
+            rows = conn.execute(
+                "select id, text from chunks where %s::uuid is null or id > %s::uuid "
+                "order by id limit %s",
+                (last_id, last_id, batch),
+            ).fetchall()
+            if not rows:
+                break
+            vectors = deps.embedder.embed_documents([text for _, text in rows])
+            with conn.transaction():
+                for (chunk_id, _), vector in zip(rows, vectors, strict=True):
+                    conn.execute(
+                        "update chunks set embedding = %s::vector where id = %s",
+                        (vector, chunk_id),
+                    )
+            total += len(rows)
+            last_id = rows[-1][0]
+            typer.echo(f"reindexed {total} chunks...", err=True)
+        record_embedding_model(conn, model)
+    typer.echo(f"reindexed {total} chunks with {model}")
 
 
 @app.command()
