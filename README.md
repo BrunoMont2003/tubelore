@@ -66,15 +66,19 @@ and a kill on timeout/cancel. `cli:codex` and `cli:gemini` are not implemented y
 
 ## Evaluation
 
-Measured with the eval harness in [`evals/`](evals/README.md) on 60 synthetic questions over
-@JMZunzu (30% asked in English about Spanish videos):
+Measured with the eval harness in [`evals/`](evals/README.md) on synthetic questions, 30% of
+them asked in the other language (English questions about Spanish videos and vice versa):
 
-| Metric | Value |
-| --- | ---: |
-| Right video in top 8 results | 95% (cross-lingual 94%) |
-| MRR | 0.82 |
-| Answers whose citations point to the right moment (±30 s) | 83% |
-| Citations verified against captions | 85% (unverifiable ones are never shown) |
+| Metric | @JMZunzu (es, 60 q) | @Tom.Bidgood (en, 40 q) |
+| --- | ---: | ---: |
+| Right video in top 8 results | 95% | 97.5% |
+| …cross-lingual questions only | 94% | 100% |
+| MRR | 0.82 | 0.84 |
+| Answers citing the right moment (±30 s) | 83% | pending |
+| Citations verified against captions | 85% | pending |
+
+Unverifiable citations are never shown to the user; the rate above measures how often the
+model quotes the captions accurately.
 
 Why the default embedding model is a free local one: [ADR-015](docs/04-decisions.md#adr-015-local-embeddinggemma-beats-openai-embeddings-on-our-multilingual-eval).
 
