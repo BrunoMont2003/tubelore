@@ -94,6 +94,15 @@ class _Completes:
         return "".join(parts)
 
 
+_USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def _token_counts(usage: Any) -> dict[str, int]:
+    """Plain token counters only: providers attach nested, non-JSON objects to usage."""
+    get = usage.get if isinstance(usage, dict) else lambda k: getattr(usage, k, None)
+    return {k: int(v) for k in _USAGE_KEYS if isinstance(v := get(k), int | float)}
+
+
 class LiteLLMClient(_Completes):
     def __init__(self, api_key: str | None = None, api_base: str | None = None):
         self.api_key = api_key or None
@@ -129,7 +138,7 @@ class LiteLLMClient(_Completes):
                 text = part.choices[0].delta.content if part.choices else None
                 usage = getattr(part, "usage", None)
                 if text or usage:
-                    yield LLMDelta(text=text or "", usage=dict(usage) if usage else None)
+                    yield LLMDelta(text=text or "", usage=_token_counts(usage) if usage else None)
         except litellm.RateLimitError as e:
             raise RateLimited(str(e)) from e
 
