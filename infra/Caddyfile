@@ -1,0 +1,22 @@
+# TUBELORE_SITE: a domain (e.g. tubelore.example.com) gets automatic HTTPS; ":80" serves plain
+# HTTP for local use. Everything sits behind basic auth: this is a single-owner deployment and an
+# open endpoint would let anyone spend the owner's LLM quota.
+{$TUBELORE_SITE::80} {
+	encode zstd gzip
+
+	basic_auth {
+		{$TUBELORE_USER} {$TUBELORE_PASSWORD_HASH}
+	}
+
+	handle /v1/* {
+		reverse_proxy gateway:8080 {
+			flush_interval -1 # stream SSE tokens as they arrive
+		}
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

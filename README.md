@@ -91,6 +91,7 @@ Why the default embedding model is a free local one: [ADR-015](docs/04-decisions
 | [03 — Architecture](docs/03-architecture.md) | How is it built and how do the pieces talk? |
 | [04 — Decisions](docs/04-decisions.md) | Why each technology was chosen (ADR log). |
 | [05 — Roadmap](docs/05-roadmap.md) | Phases, exit criteria and running cost. |
+| [06 — Deploy](docs/06-deploy.md) | How to self-host it on one VM with HTTPS and a password. |
 
 ## License
 
