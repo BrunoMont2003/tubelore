@@ -1,2 +1,5 @@
 packages:
   - apps/*
+allowBuilds:
+  # esbuild ships its binary via optional platform packages; its postinstall is not needed.
+  esbuild: false
