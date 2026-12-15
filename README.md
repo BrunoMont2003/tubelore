@@ -6,7 +6,9 @@
 
 ## Status
 
-Phase 1 — core RAG in progress (`feat/phase-1-core-rag`).
+Phase 1 — core RAG is live at https://tubelore.coplea.com (single owner, basic auth), deployed
+automatically from `main` ([deploy docs](docs/06-deploy.md)). Next: Phase 2 — multi-tenant +
+Telegram ([roadmap](docs/05-roadmap.md)).
 
 ## Local setup
 
