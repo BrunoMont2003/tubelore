@@ -3,5 +3,6 @@ REPO_DIR=/home/ubuntu/tubelore
 BRANCH=main
 IMAGES=ghcr.io/brunomont2003/tubelore
 PROFILES=tunnel
+# IMAGE_SOURCE=https://github.com/BrunoMont2003/tubelore   # label used to prune old images
 # STATE_DIR=/var/lib/tubelore-deploy   # must be writable by the service user
 # HEALTH_TIMEOUT=300
