@@ -1,0 +1,7 @@
+# Copy to /etc/default/tubelore-deploy. Shell syntax, read by the deployer.
+REPO_DIR=/home/ubuntu/tubelore
+BRANCH=main
+IMAGES=ghcr.io/brunomont2003/tubelore
+PROFILES=tunnel
+# STATE_DIR=/var/lib/tubelore-deploy   # must be writable by the service user
+# HEALTH_TIMEOUT=300
