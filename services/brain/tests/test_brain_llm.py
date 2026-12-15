@@ -454,3 +454,25 @@ async def test_claude_error_never_echoes_prompt(monkeypatch, tmp_path):
         await ClaudeCliClient(timeout_s=5).complete(model="cli:claude", messages=messages)
     assert "SECRET-PROMPT-MARKER" not in str(exc.value)
     assert "3" in str(exc.value) or "error" in str(exc.value)
+
+
+async def test_litellm_usage_is_plain_json(monkeypatch):
+    # Groq via LiteLLM attaches nested objects (CompletionTokensDetailsWrapper) to usage; the
+    # `done` SSE event must still serialize.
+    import litellm
+
+    class Wrapper:
+        reasoning_tokens = 354
+
+    usage = {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15,
+        "completion_tokens_details": Wrapper(),
+        "cost": 0.001,
+    }
+    monkeypatch.setattr(litellm, "acompletion", _fake_acompletion([_part("a", usage=usage)], []))
+    deltas = [d async for d in LiteLLMClient().stream(model="groq/m", messages=MESSAGES)]
+    final = next(d.usage for d in deltas if d.usage)
+    assert final == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    json.dumps(final)

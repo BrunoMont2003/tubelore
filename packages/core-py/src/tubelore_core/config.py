@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     llm_cli_timeout_s: float = 300.0
     embedding_model: str = "google/embeddinggemma-300m"
     embedding_dim: int = 768
+    # Transcript source for ingestion: "ytdlp" (free, IP rate limited) or "supadata" (hosted API).
+    transcript_provider: str = "ytdlp"
+    supadata_api_key: SecretStr = SecretStr("")
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
 

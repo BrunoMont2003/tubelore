@@ -13,9 +13,10 @@ from tubelore_core import queue
 from tubelore_core.embeddings import Embedder
 from tubelore_core.models import VideoState
 
-from tubelore_worker.captions import base_lang, parse_json3, select_track
+from tubelore_worker.captions import base_lang
 from tubelore_worker.chunking import chunk_segments
 from tubelore_worker.sponsorblock import SponsorBlockClient, strip_sponsors
+from tubelore_worker.transcripts import YtDlpTranscripts
 from tubelore_worker.youtube import (
     CaptionFetcher,
     ListedVideo,
@@ -57,6 +58,7 @@ class Deps:
     config: WorkerConfig
     sleep: Any = time.sleep
     uniform: Any = random.uniform
+    transcripts: Any = None  # TranscriptProvider; None = download YouTube's track via yt-dlp
 
     def polite_sleep(self) -> None:
         """Sleep the configured request delay with random jitter (no-op when disabled)."""
@@ -221,15 +223,13 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         ),
     )
 
-    track = select_track(info)
-    if track is None:  # extension point: Whisper fallback would transcribe here
+    provider = deps.transcripts or YtDlpTranscripts(deps.fetcher, deps.polite_sleep)
+    transcript = provider.fetch(info)
+    if transcript is None or not transcript.segments:
+        # extension point: a Whisper fallback would transcribe here
         _set_state(conn, video_id, VideoState.NO_CAPTIONS)
         return
-    deps.polite_sleep()
-    segments = parse_json3(deps.fetcher.download(track))
-    if not segments:
-        _set_state(conn, video_id, VideoState.NO_CAPTIONS)
-        return
+    segments = transcript.segments
     _set_state(conn, video_id, VideoState.CAPTIONS)
 
     segments = strip_sponsors(segments, deps.sponsorblock.skip_segments(youtube_id))
@@ -238,7 +238,7 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         return
     _set_state(conn, video_id, VideoState.CLEANED)
 
-    language = base_lang(info.language) if info.language else base_lang(track.lang)
+    language = base_lang(info.language) if info.language else base_lang(transcript.lang or "und")
     chunks = chunk_segments(
         segments,
         video_id=str(video_id),

@@ -189,3 +189,20 @@ def test_generate_items_skips_empty_questions(seed, conn):
         sleep=lambda s: None,
     )
     assert items == []
+
+
+def test_generate_items_can_be_limited_to_one_channel(seed, conn):
+    ws = seed(sources())
+    items = generate_items(
+        conn,
+        ws,
+        FakeCompleter(reply='"What does he say?"'),
+        model="fake/model",
+        per_channel=5,
+        seed=3,
+        delay=0,
+        sleep=lambda s: None,
+        channels=["@En"],
+    )
+    assert len(items) == 5
+    assert {i.source_channel for i in items} == {"@En"}

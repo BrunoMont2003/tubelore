@@ -102,3 +102,24 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   can be explained line by line in an interview. LangGraph is used only for the agentic loop
   and conversation checkpoints, where it adds real value.
 - **Status:** proposed — revisit after Phase 1 if the plain pipeline is enough.
+
+## ADR-015: Local embeddinggemma beats OpenAI embeddings on our multilingual eval
+
+- **Context:** OpenAI embeddings index ~25x faster than local CPU inference (8,299 chunks in
+  89 s vs ~35 min), so they were the obvious choice for fast ingestion.
+- **Evidence** (golden-v1, 60 synthetic questions over @JMZunzu, 18 cross-lingual en->es;
+  same hybrid search, HNSW index; 2026-12-14):
+
+  | Model | hit@8 | cross-lingual hit@8 | MRR | Cost (8.5k chunks) |
+  | --- | ---: | ---: | ---: | ---: |
+  | `google/embeddinggemma-300m` @768 (local) | **0.950** | **0.944** | **0.817** | $0 |
+  | `openai/text-embedding-3-small` @768 | 0.900 | 0.833 | 0.726 | ~$0.05 |
+  | `openai/text-embedding-3-small` @1536 | 0.917 | 0.833 | 0.729 | ~$0.05 |
+  | `openai/text-embedding-3-large` @1536 | 0.917 | 0.833 | 0.768 | ~$0.30 |
+
+- **Decision:** keep the local model as the default; API embedders stay available through
+  `EMBEDDING_MODEL` for anyone who prefers speed. Changing models requires
+  `tubelore-worker reindex` (a guard refuses mixed vectors).
+- **Notes:** 3-large's native 3,072 dims exceed pgvector's 2,000-dim HNSW limit for `vector`,
+  so it was tested at 1,536. n=60 is small: treat differences as directional. Likely cause:
+  embeddinggemma is retrieval-tuned with asymmetric query/document prompts.

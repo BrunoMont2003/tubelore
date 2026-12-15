@@ -29,8 +29,10 @@ LLM provider key:
 | `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
 | `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`... | — | the provider's standard variable; the repo-root `.env` is exported to the process environment (existing variables win) so LiteLLM finds it |
-| `EMBEDDING_MODEL` | `google/embeddinggemma-300m` | local, via fastembed |
+| `EMBEDDING_MODEL` | `google/embeddinggemma-300m` | local via fastembed (free, slow on CPU); or an API model via LiteLLM, e.g. `openai/text-embedding-3-small` (`OPENAI_API_KEY`, ~US$0.02 per 1M tokens). Changing it requires `tubelore-worker reindex` |
 | `EMBEDDING_DIM` | `768` | must match the `chunks.embedding` column |
+| `TRANSCRIPT_PROVIDER` | `ytdlp` | `ytdlp` (free; YouTube rate limits caption downloads per IP after ~100+ videos) or `supadata` (hosted, fast; 100 free transcripts/month) |
+| `SUPADATA_API_KEY` | — | required when `TRANSCRIPT_PROVIDER=supadata` |
 | `BRAIN_URL` | `http://localhost:8001` | used by the gateway |
 | `BRAIN_INTERNAL_TOKEN` | `change-me` | shared secret gateway → brain |
 
@@ -61,6 +63,24 @@ and a kill on timeout/cancel. `cli:codex` and `cli:gemini` are not implemented y
   mostly web-only, and their timestamps are often wrong.
 - Tubelore bets on: **open source + self-hostable**, **Spanish/multilingual first**,
   **verified citations**, **chat wherever you already are**, and **a radar of new uploads**.
+
+## Evaluation
+
+Measured with the eval harness in [`evals/`](evals/README.md) on synthetic questions, 30% of
+them asked in the other language (English questions about Spanish videos and vice versa):
+
+| Metric | @JMZunzu (es, 60 q) | @Tom.Bidgood (en, 40 q) |
+| --- | ---: | ---: |
+| Right video in top 8 results | 95% | 97.5% |
+| …cross-lingual questions only | 94% | 100% |
+| MRR | 0.82 | 0.84 |
+| Answers citing the right moment (±30 s) | 83% | pending |
+| Citations verified against captions | 85% | pending |
+
+Unverifiable citations are never shown to the user; the rate above measures how often the
+model quotes the captions accurately.
+
+Why the default embedding model is a free local one: [ADR-015](docs/04-decisions.md#adr-015-local-embeddinggemma-beats-openai-embeddings-on-our-multilingual-eval).
 
 ## Docs
 

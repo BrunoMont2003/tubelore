@@ -29,6 +29,10 @@ def generate(
         str | None, typer.Option(help="LiteLLM id or cli:claude (default: LLM_MODEL).")
     ] = None,
     database_url: Annotated[str | None, typer.Option(help="Default: DATABASE_URL.")] = None,
+    channel: Annotated[
+        list[str] | None,
+        typer.Option(help="Only this channel source ref, e.g. @Tom.Bidgood (repeatable)."),
+    ] = None,
 ) -> None:
     from tubelore_evals.generate import generate_items
 
@@ -43,6 +47,7 @@ def generate(
             seed=seed,
             delay=delay,
             retries=retries,
+            channels=channel or None,
         )
     path = EVALS_DIR / "datasets" / f"{dataset}.jsonl"
     dump_dataset(path, items)
@@ -67,7 +72,7 @@ def run(
     database_url: Annotated[str | None, typer.Option(help="Default: DATABASE_URL.")] = None,
 ) -> None:
     from tubelore_brain.llm import make_llm_client
-    from tubelore_core.embeddings import FastEmbedEmbedder
+    from tubelore_core.embeddings import check_embedding_model, make_embedder
 
     settings = get_settings()
     items = load_dataset(EVALS_DIR / "datasets" / f"{dataset}.jsonl")
@@ -82,8 +87,9 @@ def run(
             "delay": delay,
             "retries": retries,
         }
-    embedder = FastEmbedEmbedder(settings.embedding_model, settings.embedding_dim)
+    embedder = make_embedder(settings.embedding_model, settings.embedding_dim)
     with connect(database_url or settings.database_url) as conn:
+        check_embedding_model(conn, settings.embedding_model)
         report = run_eval(
             conn,
             embedder,

@@ -28,7 +28,7 @@ from starlette.routing import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
-from tubelore_core.embeddings import FastEmbedEmbedder
+from tubelore_core.embeddings import check_embedding_model, make_embedder
 
 from tubelore_brain.answer import NO_ANSWER_TEXT, stream_answer
 from tubelore_brain.llm import LLMConfigError, make_llm_client
@@ -123,7 +123,10 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         owns_pool = pool is None
         app.state.settings = cfg
         app.state.pool = pool or make_pool(cfg.database_url)
-        app.state.embedder = embedder or FastEmbedEmbedder(cfg.embedding_model, cfg.embedding_dim)
+        if embedder is None:
+            with app.state.pool.connection() as conn:  # refuse to search mixed vectors
+                check_embedding_model(conn, cfg.embedding_model)
+        app.state.embedder = embedder or make_embedder(cfg.embedding_model, cfg.embedding_dim)
         app.state.llm = llm or make_llm_client(cfg)  # unknown provider fails at startup
         app.state.llm_injected = llm is not None
         if not token_configured(cfg):

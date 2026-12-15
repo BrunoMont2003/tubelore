@@ -4,7 +4,7 @@ import psycopg
 import pytest
 from tubelore_core.db import connect
 
-TABLES = "jobs, chunks, source_videos, videos, sources, workspaces"
+TABLES = "app_meta, jobs, chunks, source_videos, videos, sources, workspaces"
 
 
 @pytest.fixture(scope="session")
