@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssistantMessage } from "./components/AssistantMessage";
-import { fetchWorkspaces, streamAnswer } from "./lib/api";
-import type { ChatTurn, Workspace } from "./lib/types";
+import { SourcesPanel } from "./components/SourcesPanel";
+import { fetchSources, fetchWorkspaces, streamAnswer } from "./lib/api";
+import type { ChatTurn, SourceProgress, Workspace } from "./lib/types";
 
 type Assistant = Extract<ChatTurn, { role: "assistant" }>;
+
+/** How often source progress refreshes while some videos are still being ingested. */
+const SOURCES_POLL_MS = 30_000;
 
 export function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
+  const [sources, setSources] = useState<SourceProgress[] | null>(null);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,6 +33,29 @@ export function App() {
       });
     return () => ctl.abort();
   }, []);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setSources(null);
+    setSourcesError(null);
+    const load = () =>
+      fetchSources(workspaceId, ctl.signal)
+        .then((list) => {
+          setSources(list);
+          setSourcesError(null);
+          if (list.some((s) => s.videos_pending > 0)) timer = setTimeout(load, SOURCES_POLL_MS);
+        })
+        .catch((e: Error) => {
+          if (!ctl.signal.aborted) setSourcesError(e.message);
+        });
+    load();
+    return () => {
+      ctl.abort();
+      clearTimeout(timer);
+    };
+  }, [workspaceId]);
 
   useEffect(() => bottom.current?.scrollIntoView?.({ behavior: "smooth" }), [turns]);
 
@@ -91,6 +120,18 @@ export function App() {
 
       {loadError && <p role="alert" className="rounded bg-red-50 p-3 text-red-700">{loadError}</p>}
       {workspaces === null && !loadError && <p className="text-slate-500">Loading workspaces…</p>}
+      {workspaceId && (sources || sourcesError) && (
+        <details className="rounded border border-slate-200 bg-white px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium text-slate-700">Sources</summary>
+          <div className="mt-2">
+            {sourcesError ? (
+              <p className="text-sm text-red-700">{sourcesError}</p>
+            ) : (
+              <SourcesPanel sources={sources!} />
+            )}
+          </div>
+        </details>
+      )}
       {empty && (
         <p className="rounded bg-amber-50 p-3 text-amber-800">
           No workspaces yet. Run <code className="font-mono">tubelore-worker</code> to index a channel.
