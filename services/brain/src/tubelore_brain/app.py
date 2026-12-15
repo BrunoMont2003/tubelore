@@ -18,11 +18,14 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
+from starlette.responses import JSONResponse
+from starlette.routing import get_route_path
+from starlette.types import ASGIApp, Receive, Scope, Send
 from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
 from tubelore_core.embeddings import FastEmbedEmbedder
@@ -31,6 +34,68 @@ from tubelore_brain.answer import NO_ANSWER_TEXT, LiteLLMClient, stream_answer
 from tubelore_brain.retrieval import hybrid_search
 
 log = logging.getLogger("tubelore_brain")
+
+# Default shipped in tubelore_core config; never a valid credential.
+PLACEHOLDER_TOKEN = "change-me"
+
+# Routed paths reachable without credentials; everything else requires the bearer token.
+OPEN_PATHS = frozenset({"/healthz"})
+
+
+def _expected_token(settings: Settings) -> str:
+    return settings.brain_internal_token.get_secret_value().strip()
+
+
+def token_configured(settings: Settings) -> bool:
+    token = _expected_token(settings)
+    return bool(token) and token != PLACEHOLDER_TOKEN
+
+
+class BearerGuard:
+    """Pure ASGI guard, deny-by-default: only `OPEN_PATHS` are reachable without the token.
+
+    Runs before routing so the body is never parsed unauthenticated, and decides on the routed
+    path (ASGI `root_path` removed) so a mount prefix can never bypass it.
+    Fails closed: 503 when the token is unset/placeholder, 401 when missing, empty, wrong or
+    when more than one `Authorization` header is sent.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if get_route_path(scope) in OPEN_PATHS:
+            await self.app(scope, receive, send)
+            return
+        settings: Settings = scope["app"].state.settings
+        response: JSONResponse | None = None
+        if not token_configured(settings):
+            response = JSONResponse({"detail": "Brain token not configured"}, status_code=503)
+        else:
+            values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
+            header = values[0].decode("latin-1") if len(values) == 1 else ""
+            scheme, _, given = header.partition(" ")
+            expected = _expected_token(settings)
+            if (
+                scheme.lower() != "bearer"
+                or not given
+                or not hmac.compare_digest(given.encode(), expected.encode())
+            ):
+                response = JSONResponse(
+                    {"detail": "Unauthorized"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        if response is not None:
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 class Message(BaseModel):
@@ -59,24 +124,26 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         app.state.pool = pool or make_pool(cfg.database_url)
         app.state.embedder = embedder or FastEmbedEmbedder(cfg.embedding_model, cfg.embedding_dim)
         app.state.llm = llm or LiteLLMClient()
+        if not token_configured(cfg):
+            log.warning("BRAIN_INTERNAL_TOKEN is unset or the placeholder; routes return 503")
         try:
             yield
         finally:
             if owns_pool:
                 app.state.pool.close()
 
-    app = FastAPI(title="tubelore-brain", lifespan=lifespan)
+    app = FastAPI(
+        title="tubelore-brain",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     if settings or pool or embedder or llm:
         app.state.settings = settings or get_settings()
         app.state.pool, app.state.embedder, app.state.llm = pool, embedder, llm
 
-    def require_token(
-        request: Request, authorization: Annotated[str | None, Header()] = None
-    ) -> None:
-        expected = request.app.state.settings.brain_internal_token.get_secret_value()
-        scheme, _, given = (authorization or "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(given.encode(), expected.encode()):
-            raise HTTPException(401, "Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+    app.add_middleware(BearerGuard)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -86,7 +153,7 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
         with state.pool.connection() as conn:
             return hybrid_search(conn, state.embedder, workspace_id, query)
 
-    @app.post("/v1/answer", dependencies=[Depends(require_token)])
+    @app.post("/v1/answer")
     async def answer(body: AnswerRequest, request: Request) -> EventSourceResponse:
         state = request.app.state
         model = body.model or state.settings.llm_model

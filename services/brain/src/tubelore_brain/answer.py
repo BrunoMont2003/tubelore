@@ -2,7 +2,7 @@
 
 The model cites as `[[n: "exact quote"]]`, `n` being the 1-based index of a context chunk.
 Raw markers never reach the user: a verified marker becomes an inline `[k]` reference plus a
-`citation` event, an unverifiable one is removed and counted.
+`citation` event, an unverifiable or unterminated one is removed and counted.
 """
 
 import re
@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from tubelore_brain.citations import verify
 from tubelore_brain.retrieval import RetrievedChunk
 
-# Open marker buffered longer than this is assumed not to be a marker and flushed as text.
+# Open marker buffered longer than this is discarded (and counted as dropped), never shown.
 MAX_MARKER_LEN = 600
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
@@ -85,16 +85,30 @@ class Marker:
 
 
 class MarkerParser:
-    """Splits a token stream into plain text and complete `[[n: "quote"]]` markers."""
+    """Splits a token stream into plain text and `[[n: "quote"]]` markers.
+
+    Unterminated or over-length marker text is returned as `Marker(None, raw)`, never as text;
+    after an over-length discard the rest of the marker, up to its `]]`, is swallowed.
+    """
 
     def __init__(self, max_len: int = MAX_MARKER_LEN):
         self.max_len = max_len
         self._buf = ""
+        self._skipping = False  # inside an over-length marker, swallowing text up to its `]]`
+        self._skip_tail = ""  # a `]` that may be the first half of the closing `]]`
 
     def feed(self, text: str) -> list[str | Marker]:
         data, self._buf = self._buf + text, ""
         out: list[str | Marker] = []
         while data:
+            if self._skipping:
+                data = self._skip_tail + data
+                end = data.find("]]")
+                if end < 0:
+                    self._skip_tail = "]" if data.endswith("]") else ""
+                    break
+                self._skipping, self._skip_tail, data = False, "", data[end + 2 :]
+                continue
             if not data.startswith("[["):
                 idx = data.find("[[")
                 if idx < 0:
@@ -107,7 +121,8 @@ class MarkerParser:
             end = data.find("]]", 2)
             if end < 0:
                 if len(data) > self.max_len:
-                    out.append(data)
+                    out.append(Marker(None, data))
+                    self._skipping = True
                 else:
                     self._buf = data
                 break
@@ -118,7 +133,10 @@ class MarkerParser:
 
     def flush(self) -> list[str | Marker]:
         rest, self._buf = self._buf, ""
-        return [rest] if rest else []
+        self._skipping, self._skip_tail = False, ""
+        if rest == "[":  # lone trailing bracket: plain text, not a marker
+            return [rest]
+        return [Marker(None, rest)] if rest else []
 
 
 def _citation_event(number: int, citation, chunk: RetrievedChunk) -> dict[str, Any]:
