@@ -13,7 +13,8 @@ internet -> Caddy (:443, basic auth) -> gateway (Node) -> brain (Python) -> Post
 - A Linux VM with Docker and at least **4 GB RAM** (the local embedding model uses ~1.5 GB).
   Oracle Cloud Always Free (ARM) or a small Hetzner VM both work; images build on the VM, so
   ARM and x86 are both fine.
-- A domain whose DNS `A` record points to the VM, and ports 80/443 open.
+- Either a domain whose DNS `A` record points to the VM with ports 80/443 open, or a
+  [Cloudflare Tunnel](#behind-a-cloudflare-tunnel) (no inbound ports at all).
 - An LLM key (e.g. `GROQ_API_KEY`) and, for fast ingestion, `SUPADATA_API_KEY`.
 
 ## Configure
@@ -41,6 +42,34 @@ docker run --rm caddy:2 caddy hash-password --plaintext 'your-password'
 
 ```bash
 docker compose -f infra/compose.prod.yml --env-file .env up -d --build
+```
+
+### Behind a Cloudflare Tunnel
+
+The tunnel dials out to Cloudflare, so the VM needs no public web ports and Cloudflare
+terminates TLS. Create a tunnel and its DNS route from any machine logged in with
+`cloudflared tunnel login`:
+
+```bash
+cloudflared tunnel create --credentials-file "$(mktemp -d)/creds.json" tubelore
+cloudflared tunnel route dns tubelore tubelore.example.com
+cloudflared tunnel token tubelore   # value for CLOUDFLARE_TUNNEL_TOKEN
+```
+
+On the Cloudflare free plan, Universal SSL covers one level of subdomains: use
+`tubelore.example.com`, not `tubelore.apps.example.com`. Then set in `.env`:
+
+| Variable | Value |
+| --- | --- |
+| `CLOUDFLARE_TUNNEL_TOKEN` | output of `cloudflared tunnel token` |
+| `TUBELORE_SITE` | `:80` (TLS ends at Cloudflare) |
+| `TUBELORE_ORIGIN` | `https://tubelore.example.com` |
+| `TUBELORE_HTTP_PORT` / `TUBELORE_HTTPS_PORT` | `127.0.0.1:8080` / `127.0.0.1:8443` (loopback only) |
+
+and start with the `tunnel` profile:
+
+```bash
+docker compose -f infra/compose.prod.yml --env-file .env --profile tunnel up -d --build
 ```
 
 Migrations run automatically before the brain starts. The first question downloads the
