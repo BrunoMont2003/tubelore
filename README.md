@@ -74,8 +74,9 @@ them asked in the other language (English questions about Spanish videos and vic
 | Right video in top 8 results | 95% | 97.5% |
 | …cross-lingual questions only | 94% | 100% |
 | MRR | 0.82 | 0.84 |
-| Answers citing the right moment (±30 s) | 83% | pending |
-| Citations verified against captions | 85% | pending |
+| Answers citing the right moment (±30 s) | 83% | 92.5% |
+| Citations verified against captions | 85% | 88% |
+| Faithful answers (LLM judge, no unsupported claims) | re-run pending | 92.5% |
 
 Unverifiable citations are never shown to the user; the rate above measures how often the
 model quotes the captions accurately.
@@ -91,6 +92,7 @@ Why the default embedding model is a free local one: [ADR-015](docs/04-decisions
 | [03 — Architecture](docs/03-architecture.md) | How is it built and how do the pieces talk? |
 | [04 — Decisions](docs/04-decisions.md) | Why each technology was chosen (ADR log). |
 | [05 — Roadmap](docs/05-roadmap.md) | Phases, exit criteria and running cost. |
+| [06 — Deploy](docs/06-deploy.md) | How to self-host it on one VM with HTTPS and a password. |
 
 ## License
 

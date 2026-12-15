@@ -1,0 +1,21 @@
+# Allowlist: nothing enters the build context unless listed here, so local secrets and data
+# can never leak into an image.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps
+!pyproject.toml
+!uv.lock
+!.python-version
+!packages
+!services
+!infra/Caddyfile
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/tests
+**/test

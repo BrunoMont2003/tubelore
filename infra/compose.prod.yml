@@ -1,0 +1,118 @@
+# Self-hosted deployment: `docker compose -f infra/compose.prod.yml --env-file .env up -d --build`
+# See docs/06-deploy.md. Only Caddy publishes ports; db, brain and gateway stay on the
+# internal network.
+name: tubelore-prod
+
+x-python: &python
+  build:
+    context: ..
+    dockerfile: infra/docker/python.Dockerfile
+  image: tubelore-python
+  env_file: ../.env
+  environment:
+    DATABASE_URL: postgresql://tubelore:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/tubelore
+    # Same value the gateway sends; set here so both sides always agree.
+    BRAIN_INTERNAL_TOKEN: ${BRAIN_INTERNAL_TOKEN:?set BRAIN_INTERNAL_TOKEN}
+  volumes:
+    - models:/models
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: tubelore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: tubelore
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tubelore -d tubelore"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    command: up
+    volumes:
+      - ./db/migrations:/db/migrations:ro
+    environment:
+      DBMATE_MIGRATIONS_DIR: /db/migrations
+      DBMATE_NO_DUMP_SCHEMA: "true"
+      DATABASE_URL: postgres://tubelore:${POSTGRES_PASSWORD}@db:5432/tubelore?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  brain:
+    <<: *python
+    command: ["uvicorn", "tubelore_brain.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Ingestion loop. Lists channels and fetches metadata with yt-dlp, so YouTube may rate limit
+  # cloud IPs; with TRANSCRIPT_PROVIDER=supadata captions come from the API instead.
+  worker:
+    <<: *python
+    command: ["tubelore-worker", "run", "--delay", "5"]
+    profiles: ["worker"]
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: infra/docker/node.Dockerfile
+      target: gateway
+    environment:
+      DATABASE_URL: postgresql://tubelore:${POSTGRES_PASSWORD}@db:5432/tubelore
+      BRAIN_URL: http://brain:8001
+      BRAIN_INTERNAL_TOKEN: ${BRAIN_INTERNAL_TOKEN:?set BRAIN_INTERNAL_TOKEN}
+      CORS_ORIGIN: ${TUBELORE_ORIGIN:-http://localhost}
+    depends_on:
+      brain:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/node.Dockerfile
+      target: web
+    environment:
+      TUBELORE_SITE: ${TUBELORE_SITE:-:80}
+      TUBELORE_USER: ${TUBELORE_USER:?set TUBELORE_USER}
+      TUBELORE_PASSWORD_HASH: ${TUBELORE_PASSWORD_HASH:?set TUBELORE_PASSWORD_HASH}
+    # Behind the tunnel, bind these to loopback (e.g. TUBELORE_HTTP_PORT=127.0.0.1:8080).
+    ports:
+      - "${TUBELORE_HTTP_PORT:-80}:80"
+      - "${TUBELORE_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+  # Optional Cloudflare Tunnel: outbound-only, so the VM opens no web ports. See docs/06-deploy.md.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    volumes:
+      - ./cloudflared.yml:/etc/cloudflared/config.yml:ro
+    depends_on:
+      - web
+    profiles: ["tunnel"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  models:
+  caddy_data:
