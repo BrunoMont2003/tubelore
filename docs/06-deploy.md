@@ -107,3 +107,44 @@ if the worker logs `429` cooldowns, run the worker from a home machine instead (
 git pull && $COMPOSE up -d --build
 $COMPOSE exec db pg_dump -U tubelore tubelore | gzip > tubelore-$(date +%F).sql.gz
 ```
+
+## Continuous deployment
+
+Merges to `main` deploy themselves. GitHub never gets SSH access to the VM: CI publishes
+images and a timer on the VM pulls them.
+
+**How CI publishes.** On `push` to `main` only, after the `python` and `node` jobs pass, CI
+builds `linux/arm64` images on native ARM runners and pushes
+`ghcr.io/brunomont2003/tubelore/{python,gateway,web}` tagged `sha-<full commit sha>` and
+`main`. Other branches and pull requests never publish.
+
+**One-time GHCR step.** Packages are private on first publish. Either make the three packages
+(`tubelore/python`, `tubelore/gateway`, `tubelore/web`) public in the GitHub package settings,
+or run `docker login ghcr.io` on the VM with a token that has `read:packages`.
+
+**VM setup** (as the `ubuntu` user, who must be in the `docker` group). Clone the public repo
+and keep the `.env` you already created in the Configure section inside the clone:
+
+```bash
+git clone https://github.com/brunomont2003/tubelore ~/tubelore
+sudo cp ~/tubelore/infra/deploy/tubelore-deploy.default /etc/default/tubelore-deploy
+sudo install -d -o ubuntu /var/lib/tubelore-deploy
+sudo cp ~/tubelore/infra/deploy/tubelore-deploy.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tubelore-deploy.timer
+```
+
+Edit `/etc/default/tubelore-deploy` (`REPO_DIR`, `BRANCH`, `IMAGES`, `PROFILES`) and the
+`User=` / `ExecStart=` paths in the service unit if your layout differs.
+
+Every 2 minutes the deployer fetches `origin/main`. If the tip is already deployed it does
+nothing. If its three images are not published yet it logs `waiting for images for <sha>` and
+tries again next tick. Otherwise it checks out the commit (detached; untracked files such as
+`.env` are kept), runs `docker compose pull` and `up -d --remove-orphans` with
+`TUBELORE_IMAGES` / `TUBELORE_TAG=sha-<sha>`, waits for `brain` to be healthy
+(`HEALTH_TIMEOUT`, default 300 s) and only then records the sha. A failed deploy records
+nothing and is retried.
+
+**Logs:** `journalctl -u tubelore-deploy` (timer state: `systemctl list-timers tubelore-deploy`).
+
+**Rollback:** revert the bad commit on `main`; CI publishes the revert and the VM deploys it.
