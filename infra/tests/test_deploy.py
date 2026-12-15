@@ -263,3 +263,31 @@ def test_dead_holder_lock_is_reclaimed(rig: Rig):
     assert r.returncode == 0, r.stderr
     assert rig.recorded() == target
     assert not lock.exists()
+
+
+@pytest.mark.parametrize("value", ["tunnel, worker", " tunnel ,worker "])
+def test_profiles_are_trimmed(rig: Rig, value: str):
+    rig.commit("two")
+    r = rig.run(PROFILES=value)
+    assert r.returncode == 0, r.stderr
+    (pull,) = _compose_calls(rig, "pull")
+    assert "--profile tunnel --profile worker pull" in pull
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        'error getting credentials - err: exec: "docker-credential-pass": '
+        "executable file not found in $PATH",
+        "docker: command not found",
+    ],
+)
+def test_non_registry_errors_fail_loudly(rig: Rig, msg: str):
+    rig.commit("two")
+    before = rig.head()
+    r = rig.run(STUB_MANIFEST_ERROR=msg)
+    assert r.returncode != 0
+    assert msg in r.stderr
+    assert "waiting for images" not in r.stdout + r.stderr
+    assert rig.head() == before
+    assert rig.recorded() is None

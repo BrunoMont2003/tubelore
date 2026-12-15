@@ -77,7 +77,7 @@ for name in python gateway web; do
   image="$IMAGES/$name:sha-$target"
   if ! err="$(docker manifest inspect "$image" 2>&1 >/dev/null)"; then
     # Only "not published yet" means wait; auth or network errors must surface in the journal.
-    if [[ "$err" =~ manifest\ unknown|no\ such\ manifest|not\ found ]]; then
+    if [[ "$err" =~ manifest\ unknown|no\ such\ manifest ]]; then
       log "waiting for images for $target"
       exit 0
     fi
@@ -95,6 +95,7 @@ export TUBELORE_TAG="sha-$target"
 compose=(docker compose -f infra/compose.prod.yml --env-file .env)
 IFS=, read -r -a profiles <<<"$PROFILES"
 for p in ${profiles[@]+"${profiles[@]}"}; do
+  p="${p//[[:space:]]/}" # "tunnel, worker" must not pass " worker" to compose
   if [[ -n "$p" ]]; then compose+=(--profile "$p"); fi
 done
 
