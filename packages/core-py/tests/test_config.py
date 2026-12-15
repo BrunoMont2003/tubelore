@@ -1,5 +1,6 @@
 import os
 
+import pytest
 from tubelore_core import config
 from tubelore_core.config import DEFAULT_LLM_MODEL, Settings, get_settings
 
@@ -103,3 +104,17 @@ def test_llm_max_tokens_from_env(monkeypatch):
     assert Settings(_env_file=None).llm_max_tokens == 300
     monkeypatch.setenv("LLM_MAX_TOKENS", "0")
     assert Settings(_env_file=None).llm_max_tokens is None
+
+
+def test_llm_max_tokens_rejects_negative(monkeypatch):
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("LLM_MAX_TOKENS", "-1")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_llm_max_tokens_empty_means_default(monkeypatch, value):
+    monkeypatch.setenv("LLM_MAX_TOKENS", value)
+    assert Settings(_env_file=None).llm_max_tokens == 800

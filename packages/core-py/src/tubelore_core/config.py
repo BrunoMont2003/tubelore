@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # multilingual, ~3.5 s per cited answer. (llama-3.3-70b-versatile was retired; gpt-oss-120b
 # ignores the marker format.)
 DEFAULT_LLM_MODEL = "groq/qwen/qwen3.8-27b"
+DEFAULT_LLM_MAX_TOKENS = 800
 
 
 def _env_path() -> Path:
@@ -35,7 +36,7 @@ class Settings(BaseSettings):
     llm_cli_timeout_s: float = 300.0
     # Output cap per answer. Groq's free tier rejects any request whose expected output exceeds
     # its 1,000 output-tokens-per-minute limit, so the default stays below it; 0 = no cap.
-    llm_max_tokens: int | None = 800
+    llm_max_tokens: int | None = Field(default=DEFAULT_LLM_MAX_TOKENS, ge=0)
     embedding_model: str = "google/embeddinggemma-300m"
     embedding_dim: int = 768
     # Transcript source for ingestion: "ytdlp" (free, IP rate limited) or "supadata" (hosted API).
@@ -43,6 +44,12 @@ class Settings(BaseSettings):
     supadata_api_key: SecretStr = SecretStr("")
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
+
+    @field_validator("llm_max_tokens", mode="before")
+    @classmethod
+    def _blank_means_default(cls, v: Any) -> Any:
+        # `LLM_MAX_TOKENS=` in .env reads as "unset", not as a startup error.
+        return DEFAULT_LLM_MAX_TOKENS if isinstance(v, str) and not v.strip() else v
 
     @field_validator("llm_max_tokens")
     @classmethod
