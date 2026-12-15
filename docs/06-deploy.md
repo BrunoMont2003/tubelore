@@ -51,10 +51,21 @@ terminates TLS. Create a tunnel and its DNS route from any machine logged in wit
 `cloudflared tunnel login`:
 
 ```bash
-cloudflared tunnel create --credentials-file "$(mktemp -d)/creds.json" tubelore
+CREDS=$(mktemp -d)   # the token replaces the credentials file, so it is deleted right away
+cloudflared tunnel create --credentials-file "$CREDS/creds.json" tubelore && rm -rf "$CREDS"
 cloudflared tunnel route dns tubelore tubelore.example.com
 cloudflared tunnel token tubelore   # value for CLOUDFLARE_TUNNEL_TOKEN
 ```
+
+`route dns` writes to the zone of the local origin certificate (`~/.cloudflared/cert.pem`) and
+honours the `tunnel:` key of `~/.cloudflared/config.yml`. If that machine was logged in to a
+different zone, or has a default config for another tunnel, the record lands in the wrong place
+(for example `tubelore.example.com.other-zone.com`). In that case skip `route dns` and add the
+record in the dashboard instead: a proxied `CNAME tubelore -> <TUNNEL_ID>.cfargotunnel.com`.
+
+Caddy redirects visitors who arrive over plain HTTP to HTTPS before asking for the password
+(it reads Cloudflare's `Cf-Visitor` header) and sends HSTS on HTTPS, so the zone-wide
+"Always Use HTTPS" setting is optional.
 
 On the Cloudflare free plan, Universal SSL covers one level of subdomains: use
 `tubelore.example.com`, not `tubelore.apps.example.com`. Then set in `.env`:

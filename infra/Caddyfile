@@ -4,6 +4,15 @@
 {$TUBELORE_SITE::80} {
 	encode zstd gzip
 
+	# Behind a Cloudflare Tunnel, TLS ends at the edge and Cf-Visitor carries the visitor's scheme.
+	# Plain-HTTP visitors are redirected before the auth challenge, so a browser never sends the
+	# password unencrypted. redir runs before basic_auth in Caddy's directive order.
+	@plain_http header Cf-Visitor `*"scheme":"http"*`
+	redir @plain_http https://{host}{uri} 308
+
+	@tls_visitor header Cf-Visitor `*"scheme":"https"*`
+	header @tls_visitor Strict-Transport-Security "max-age=31536000"
+
 	basic_auth {
 		{$TUBELORE_USER} {$TUBELORE_PASSWORD_HASH}
 	}
