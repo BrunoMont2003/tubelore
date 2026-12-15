@@ -13,6 +13,7 @@ def test_defaults(monkeypatch):
         "LLM_MODEL",
         "LLM_API_BASE",
         "LLM_API_KEY",
+        "LLM_MAX_TOKENS",
         "BRAIN_URL",
     ):
         monkeypatch.delenv(k, raising=False)
@@ -22,6 +23,8 @@ def test_defaults(monkeypatch):
     assert s.llm_model.startswith("groq/")
     assert s.llm_api_base == ""
     assert s.llm_api_key.get_secret_value() == ""
+    # Below Groq's free-tier 1,000 output-tokens-per-minute cap, which rejects larger requests.
+    assert s.llm_max_tokens == 800
     assert s.embedding_model == "google/embeddinggemma-300m"
     assert s.brain_url == "http://localhost:8001"
 
@@ -93,3 +96,10 @@ def test_transcript_provider_defaults_to_free_ytdlp(monkeypatch):
     s = Settings(_env_file=None)
     assert s.transcript_provider == "supadata"
     assert "sk-x" not in repr(s)
+
+
+def test_llm_max_tokens_from_env(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_TOKENS", "300")
+    assert Settings(_env_file=None).llm_max_tokens == 300
+    monkeypatch.setenv("LLM_MAX_TOKENS", "0")
+    assert Settings(_env_file=None).llm_max_tokens is None

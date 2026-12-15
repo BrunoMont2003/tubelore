@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_api_base: str = ""
     llm_cli_timeout_s: float = 300.0
+    # Output cap per answer. Groq's free tier rejects any request whose expected output exceeds
+    # its 1,000 output-tokens-per-minute limit, so the default stays below it; 0 = no cap.
+    llm_max_tokens: int | None = 800
     embedding_model: str = "google/embeddinggemma-300m"
     embedding_dim: int = 768
     # Transcript source for ingestion: "ytdlp" (free, IP rate limited) or "supadata" (hosted API).
@@ -40,6 +43,11 @@ class Settings(BaseSettings):
     supadata_api_key: SecretStr = SecretStr("")
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
+
+    @field_validator("llm_max_tokens")
+    @classmethod
+    def _zero_means_no_cap(cls, v: int | None) -> int | None:
+        return v or None
 
     def __init__(self, **values: Any):
         # pydantic-settings reads the env file into fields but does not export it, so LiteLLM
