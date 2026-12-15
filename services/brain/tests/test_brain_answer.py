@@ -1,7 +1,15 @@
 import pytest
 from conftest import seg
 from test_brain_citations import SEGMENTS, chunk
-from tubelore_brain.answer import LLMDelta, Marker, MarkerParser, build_messages, stream_answer
+from tubelore_brain.answer import (
+    PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    LLMDelta,
+    Marker,
+    MarkerParser,
+    build_messages,
+    stream_answer,
+)
 
 
 class FakeLLM:
@@ -93,9 +101,47 @@ async def test_repeated_citation_reuses_number_and_numbers_by_first_appearance()
 async def test_unverifiable_markers_removed_and_counted():
     parts = ['A [[1: "frase inventada que no existe"]] B [[9: "gracias por ver"]] C [[oops]]']
     events = await collect(parts)
-    assert text_of(events) == "A  B  C "
+    # The space that led into each dropped marker goes with it: no doubled or trailing spaces.
+    assert text_of(events) == "A B C"
     assert not [e for e, _ in events if e == "citation"]
     assert events[-1][1]["dropped_citations"] == 3
+
+
+BAD = '[[1: "frase inventada que no existe"]]'
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (f"Es simple {BAD}.", "Es simple."),
+        (f"Uno {BAD}, dos {BAD}; tres {BAD}!", "Uno, dos; tres!"),
+        (f"(ver {BAD})", "(ver)"),
+        (f"A {BAD} {BAD}. Fin", "A. Fin"),
+        (f"A {BAD}{BAD} B", "A B"),
+        (f"Es simple {BAD} {MARKER}.", "Es simple [1]."),
+        (f"Es simple {BAD}", "Es simple"),
+    ],
+)
+async def test_dropped_marker_leaves_no_space_before_punctuation(answer, expected):
+    whole = text_of(await collect([answer]))
+    streamed = text_of(await collect(split(answer, 3)))
+    assert whole == expected
+    assert streamed == expected
+
+
+async def test_kept_text_whitespace_is_unchanged_without_dropped_markers():
+    answer = f"Línea uno {MARKER}.\n\nLínea  dos  "
+    assert text_of(await collect(split(answer, 2))) == "Línea uno [1].\n\nLínea  dos  "
+
+
+def test_system_prompt_rules_for_language_and_unsupported_claims():
+    assert PROMPT_VERSION == "v1"
+    rules = SYSTEM_PROMPT.lower()
+    # language of the question, even when the context is in another language; quotes stay verbatim
+    assert "even when the context is in another language" in rules
+    assert "quote stays in the chunk's original language" in rules
+    # nothing beyond the context: no background, advice or conclusions of its own
+    assert "do not add background, advice or conclusions" in rules
 
 
 async def test_usage_reported_in_done():
@@ -197,5 +243,6 @@ async def test_stream_answer_without_cap_sends_no_max_tokens_kwarg():
 )
 async def test_answer_cut_at_cap_mid_marker_never_leaks_raw_marker(tail):
     events = await collect(["Answer ", tail])
-    assert text_of(events) == "Answer "
+    # the space before the cut marker goes with it
+    assert text_of(events) == "Answer"
     assert events[-1] == ("done", {"dropped_citations": 1, "retrieved": 1, "usage": None})

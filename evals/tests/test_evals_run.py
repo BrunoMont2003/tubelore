@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 from conftest import seg, uid
-from tubelore_brain.answer import LLMDelta
+from tubelore_brain.answer import PROMPT_VERSION, LLMDelta
 from tubelore_evals.dataset import GoldenItem
 from tubelore_evals.report import render_markdown, write_report
 from tubelore_evals.runner import run_eval
@@ -146,6 +146,7 @@ def test_answer_metrics_with_fake_llms(world, conn, embedder):
     assert report["config"]["answers"] is True
     assert report["config"]["llm_model"] == "fake/llm"
     assert report["config"]["judge_model"] == "fake/judge"
+    assert report["config"]["prompt_version"] == PROMPT_VERSION
     rows = {r["id"]: r for r in report["items"]}
     a = rows["a"]["answer"]
     assert a["answered"] is True

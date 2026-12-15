@@ -2,7 +2,8 @@
 
 The model cites as `[[n: "exact quote"]]`, `n` being the 1-based index of a context chunk.
 Raw markers never reach the user: a verified marker becomes an inline `[k]` reference plus a
-`citation` event, an unverifiable or unterminated one is removed and counted.
+`citation` event, an unverifiable or unterminated one is removed and counted, together with
+the space that led into it (so `claim [[..]].` reads `claim.`, not `claim .`).
 """
 
 import re
@@ -28,6 +29,9 @@ __all__ = [
 # Open marker buffered longer than this is discarded (and counted as dropped), never shown.
 MAX_MARKER_LEN = 600
 
+# Recorded in eval reports; bump on every SYSTEM_PROMPT change so numbers stay comparable.
+PROMPT_VERSION = "v1"
+
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
 
 SYSTEM_PROMPT = """\
@@ -35,15 +39,24 @@ You answer questions about YouTube videos using ONLY the numbered context chunks
 
 Rules:
 - Use only facts stated in the context. Never use outside knowledge.
+- Do not add background, advice or conclusions of your own: every sentence must be supported \
+by a cited chunk. If the context only answers part of the question, answer that part and say \
+what the videos do not cover.
 - Cite every claim with a marker right after it: [[n: "exact quote"]], where n is the number \
 of the context chunk and the quote is copied verbatim from that chunk's text (a short \
 passage of 5 to 15 words). Never write timestamps or URLs.
-- Reply in the same language as the user's question.
+- Write the whole answer in the language of the user's latest question, even when the context \
+is in another language: translate what the videos say instead of copying words or phrases \
+from them, and keep names of people, places, brands and titles as they are. The quote stays \
+in the chunk's original language, exactly as written there.
 - If the context does not contain the answer, say so clearly instead of guessing.
 
 Context:
 {context}
 """
+
+# Text resuming with one of these after a dropped marker takes the space before the marker away.
+_CLOSING = frozenset(".,;:!?)]}»”’…")
 
 _MARKER = re.compile(r"\[\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]\]", re.DOTALL)
 
@@ -149,18 +162,35 @@ async def stream_answer(
     numbers: dict[tuple[str, int], int] = {}
     dropped = 0
     usage: dict[str, Any] | None = None
+    # Trailing whitespace is held back until the next piece shows whether it leads into a
+    # dropped marker; after a drop, it is discarded if the text resumes with a space or a
+    # closing punctuation mark, so removed markers leave no `claim .` or doubled spaces.
+    held = ""
+    after_drop = False
+
+    def text_event(text: str) -> list[tuple[str, dict[str, Any]]]:
+        nonlocal held, after_drop
+        if after_drop:
+            if text[0].isspace() or text[0] in _CLOSING:
+                held = ""
+            after_drop = False
+        joined = held + text
+        body = joined.rstrip()
+        held = joined[len(body) :]
+        return [("token", {"text": body})] if body else []
 
     def handle(pieces: list[str | Marker]) -> list[tuple[str, dict[str, Any]]]:
-        nonlocal dropped
+        nonlocal dropped, held, after_drop
         events: list[tuple[str, dict[str, Any]]] = []
         for piece in pieces:
             if isinstance(piece, str):
-                events.append(("token", {"text": piece}))
+                events.extend(text_event(piece))
                 continue
             chunk = chunks[piece.n - 1] if piece.n and 1 <= piece.n <= len(chunks) else None
             citation = verify(piece.quote, chunk) if chunk else None
             if citation is None:
                 dropped += 1
+                after_drop = True
                 if on_dropped is not None:
                     on_dropped(piece)
                 continue
@@ -168,7 +198,10 @@ async def stream_answer(
             if key not in numbers:
                 numbers[key] = len(numbers) + 1
                 events.append(("citation", _citation_event(numbers[key], citation, chunk)))
+            if held:
+                events.append(("token", {"text": held}))
             events.append(("token", {"text": f"[{numbers[key]}]"}))
+            held, after_drop = "", False
         return events
 
     messages = build_messages(chunks, history)
@@ -182,4 +215,6 @@ async def stream_answer(
                 yield event
     for event in handle(parser.flush()):
         yield event
+    if held and not after_drop:
+        yield "token", {"text": held}
     yield "done", {"dropped_citations": dropped, "retrieved": len(chunks), "usage": usage}

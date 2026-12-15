@@ -42,6 +42,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     if cfg["answers"]:
         lines += [f"- LLM: {cfg['llm_model']}", f"- judge: {cfg['judge_model']}"]
+        lines.append(f"- answer prompt: {cfg.get('prompt_version', 'v0')}")
     lines += ["", "## Retrieval", ""]
     retrieval = metrics["retrieval"]
     lines += [
