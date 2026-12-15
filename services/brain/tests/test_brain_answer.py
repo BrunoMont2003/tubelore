@@ -164,3 +164,38 @@ async def test_stream_answer_without_max_tokens_leaves_the_provider_default():
     llm = FakeLLM(["ok"])
     _ = [e async for e in stream_answer(llm, "m", [chunk()], [])]
     assert llm.max_tokens == [None]
+
+
+class KwargsLLM:
+    def __init__(self, parts):
+        self.parts, self.kwargs = parts, []
+
+    def stream(self, **kwargs):
+        self.kwargs.append(sorted(kwargs))
+        return self._gen()
+
+    async def _gen(self):
+        for p in self.parts:
+            yield LLMDelta(text=p)
+
+
+async def test_stream_answer_without_cap_sends_no_max_tokens_kwarg():
+    llm = KwargsLLM(["ok"])
+    _ = [e async for e in stream_answer(llm, "m", [chunk()], [])]
+    assert llm.kwargs == [["messages", "model"]]
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        '[[1: "porque es la estr',
+        "[[",
+        "[[1",
+        '[[1: "porque es la estrategia más sencilla"]',
+        '【1: "porque es',
+    ],
+)
+async def test_answer_cut_at_cap_mid_marker_never_leaks_raw_marker(tail):
+    events = await collect(["Answer ", tail])
+    assert text_of(events) == "Answer "
+    assert events[-1] == ("done", {"dropped_citations": 1, "retrieved": 1, "usage": None})
