@@ -1,0 +1,18 @@
+[project]
+name = "tubelore-worker"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["tubelore-core", "yt-dlp", "httpx", "typer", "rapidfuzz"]
+
+[project.scripts]
+tubelore-worker = "tubelore_worker.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tubelore_worker"]
+
+[tool.uv.sources]
+tubelore-core = { workspace = true }

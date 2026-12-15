@@ -1,0 +1,24 @@
+[project]
+name = "tubelore"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "ruff"]
+
+[tool.uv.workspace]
+members = ["packages/core-py", "services/worker", "services/brain"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["slow: downloads models, skipped by default"]
+addopts = "-m 'not slow'"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
