@@ -7,7 +7,7 @@
 set -euo pipefail
 
 CONFIG_FILE="${DEPLOY_CONFIG:-/etc/default/tubelore-deploy}"
-VARS=(REPO_DIR BRANCH IMAGES PROFILES STATE_DIR HEALTH_TIMEOUT HEALTH_INTERVAL LOCK_STALE_AFTER)
+VARS=(REPO_DIR BRANCH IMAGES PROFILES STATE_DIR HEALTH_TIMEOUT HEALTH_INTERVAL LOCK_STALE_AFTER IMAGE_SOURCE)
 
 # Precedence: environment > config file > defaults.
 saved=()
@@ -31,6 +31,8 @@ done
 : "${HEALTH_TIMEOUT:=300}"
 : "${HEALTH_INTERVAL:=5}"
 : "${LOCK_STALE_AFTER:=900}"
+# CI labels every published image with its source repository; pruning filters on it.
+: "${IMAGE_SOURCE:=https://github.com/BrunoMont2003/tubelore}"
 
 log() { echo "tubelore-deploy: $*"; }
 
@@ -122,3 +124,9 @@ done
 
 echo "$target" >"$STATE_DIR/deployed-sha"
 log "deployed $target"
+
+# Each deploy pulls ~2.4 GB of new images; drop the project's images no container uses anymore
+# so the disk does not fill up. Rollback is a revert on main, which publishes fresh images.
+if ! docker image prune -af --filter "label=org.opencontainers.image.source=$IMAGE_SOURCE" >/dev/null; then
+  log "image prune failed; the deploy itself succeeded" >&2
+fi

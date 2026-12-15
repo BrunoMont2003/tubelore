@@ -158,7 +158,9 @@ tries again next tick. Otherwise it checks out the commit (detached; untracked f
 `.env` are kept), runs `docker compose pull` and `up -d --remove-orphans` with
 `TUBELORE_IMAGES` / `TUBELORE_TAG=sha-<sha>` (`--no-build`: production only runs published
 images), waits for `brain` to be healthy (`HEALTH_TIMEOUT`, default 300 s) and only then
-records the sha. A failed deploy records nothing and is retried. A registry error other than
+records the sha, then deletes this project's images that no container uses anymore (filtered
+by the `org.opencontainers.image.source` label CI sets) so repeated deploys do not fill the
+disk. A failed deploy records nothing and is retried. A registry error other than
 "not published yet" (for example `denied` on a private package without login) fails the run
 and shows up in the journal. `PROFILES` is comma-separated (`tunnel,worker`; spaces are ignored); empty enables no
 profile.

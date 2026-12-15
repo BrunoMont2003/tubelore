@@ -25,6 +25,7 @@ case "$*" in
     done
     exit 0 ;;
   *" up "*) exit "${STUB_UP_EXIT:-0}" ;;
+  "image prune "*) exit "${STUB_PRUNE_EXIT:-0}" ;;
   *" ps "*) echo brain-container; exit 0 ;;
   "inspect "*) echo "${STUB_HEALTH:-healthy}"; exit 0 ;;
 esac
@@ -291,3 +292,34 @@ def test_non_registry_errors_fail_loudly(rig: Rig, msg: str):
     assert "waiting for images" not in r.stdout + r.stderr
     assert rig.head() == before
     assert rig.recorded() is None
+
+
+PRUNE = (
+    "docker image prune -af --filter "
+    "label=org.opencontainers.image.source=https://github.com/BrunoMont2003/tubelore"
+)
+
+
+def test_deploy_prunes_unused_project_images_last(rig: Rig):
+    target = rig.commit("two")
+    r = rig.run()
+    assert r.returncode == 0, r.stderr
+    calls = rig.docker_calls()
+    assert calls[-1].startswith(PRUNE + " ")
+    assert sum(c.startswith("docker image prune") for c in calls) == 1
+    assert rig.recorded() == target
+
+
+def test_prune_failure_keeps_the_deploy(rig: Rig):
+    target = rig.commit("two")
+    r = rig.run(STUB_PRUNE_EXIT="1")
+    assert r.returncode == 0, r.stderr
+    assert "image prune failed" in r.stderr
+    assert rig.recorded() == target
+
+
+def test_failed_deploy_does_not_prune(rig: Rig):
+    rig.commit("two")
+    r = rig.run(STUB_UP_EXIT="1")
+    assert r.returncode != 0
+    assert not any(c.startswith("docker image prune") for c in rig.docker_calls())
