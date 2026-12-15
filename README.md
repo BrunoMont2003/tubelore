@@ -18,18 +18,39 @@ make test
 
 Configuration is read from environment variables or a `.env` file at the repo root
 (create it yourself; it is git-ignored). Defaults work for local development except the
-LLM key:
+LLM provider key:
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql://tubelore:tubelore@localhost:54329/tubelore` | |
 | `DATABASE_URL_TEST` | `postgresql://tubelore:tubelore@localhost:54329/tubelore_test` | integration tests skip when unreachable |
-| `GEMINI_API_KEY` | — | required for answers; free key at https://aistudio.google.com/apikey |
-| `LLM_MODEL` | `gemini/gemini-flash-latest` | any LiteLLM model id |
+| `LLM_MODEL` | `groq/llama-3.3-70b-versatile` | provider-agnostic, see below |
+| `LLM_API_KEY` | — | optional generic key passed to LiteLLM; leave unset to use the provider's own variable |
+| `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
+| `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`... | — | the provider's standard variable; the repo-root `.env` is exported to the process environment (existing variables win) so LiteLLM finds it |
 | `EMBEDDING_MODEL` | `google/embeddinggemma-300m` | local, via fastembed |
 | `EMBEDDING_DIM` | `768` | must match the `chunks.embedding` column |
 | `BRAIN_URL` | `http://localhost:8001` | used by the gateway |
 | `BRAIN_INTERNAL_TOKEN` | `change-me` | shared secret gateway → brain |
+
+`LLM_MODEL` examples:
+
+| Value | Needs |
+| --- | --- |
+| `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` (free tier) |
+| `openrouter/meta-llama/llama-3.3-70b-instruct` | `OPENROUTER_API_KEY` |
+| `gemini/gemini-flash-latest` | `GEMINI_API_KEY` (free-tier availability depends on your Google project) |
+| `cli:claude` or `cli:claude:sonnet` | Claude Code installed and logged in (`claude`) |
+
+Any other LiteLLM id works too (`openai/...`, `anthropic/...`, `ollama/...`).
+
+**CLI harness providers (`cli:claude`) are for personal / self-hosted use with your own
+subscription only. Do not use them on a hosted multi-user deployment.** The transcript text in
+the prompt is untrusted, so the adapter runs `claude -p` with every tool, MCP server, slash
+command and settings file disabled, no session persistence, an empty temporary working
+directory, a minimal environment (no DB URL, brain token or provider keys), the prompt on stdin
+and a kill on timeout/cancel. `cli:codex` and `cli:gemini` are not implemented yet.
 
 ## Why this exists
 

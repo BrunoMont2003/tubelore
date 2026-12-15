@@ -14,7 +14,7 @@ cd evals
 uv run python -m tubelore_evals --help
 ```
 
-Settings (DB URL, `LLM_MODEL`, embedding model, `GEMINI_API_KEY`) are read by
+Settings (DB URL, `LLM_MODEL`, embedding model, provider keys such as `GROQ_API_KEY`) are read by
 `tubelore_core.config.Settings` from the environment or the repo's dotenv file.
 
 ## 1. Generate a golden set
@@ -26,7 +26,7 @@ uv run python -m tubelore_evals generate --workspace <workspace-id> --dataset ph
 
 - Samples chunks per channel (`sources.youtube_ref`) deterministically from `--seed`, spread across
   videos (one chunk per video before any video repeats), skipping chunks under 60 words.
-- Asks the LLM (`--model`, default `LLM_MODEL`, via LiteLLM) for ONE specific factual question that
+- Asks the LLM (`--model`, default `LLM_MODEL`, via the shared `tubelore_brain.llm` layer: any LiteLLM id, or `cli:claude` to use your local Claude Code subscription (personal use only); 429s from both are retried) for ONE specific factual question that
   only that chunk answers. The prompt contains the chunk text and the requested language, nothing
   else (no title, channel or id).
 - Per channel ~70% of the questions are in the chunk's language and ~30% in the other (es↔en),
@@ -52,7 +52,7 @@ uv run python -m tubelore_evals run --workspace <workspace-id> --dataset phase1
 
 # plus answer metrics: needs the LLM key
 uv run python -m tubelore_evals run --workspace <workspace-id> --dataset phase1 --answers \
-  --judge-model gemini/gemini-flash-latest --delay 2
+  --judge-model groq/llama-3.3-70b-versatile --delay 2
 ```
 
 Writes `reports/<dataset>-<UTC timestamp>.json` (config + per-item details, including retrieved

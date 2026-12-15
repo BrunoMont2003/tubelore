@@ -8,7 +8,7 @@ from tubelore_core.config import get_settings
 from tubelore_core.db import connect
 
 from tubelore_evals.dataset import dump_dataset, load_dataset
-from tubelore_evals.llm import LiteLLMCompleter
+from tubelore_evals.llm import make_completer
 from tubelore_evals.report import write_report
 from tubelore_evals.runner import run_eval
 
@@ -25,7 +25,9 @@ def generate(
     seed: Annotated[int, typer.Option(help="Sampling seed.")] = 0,
     delay: Annotated[float, typer.Option(help="Seconds to wait before each LLM call.")] = 1.0,
     retries: Annotated[int, typer.Option(help="Retries on 429, with exponential backoff.")] = 4,
-    model: Annotated[str | None, typer.Option(help="LiteLLM model (default: LLM_MODEL).")] = None,
+    model: Annotated[
+        str | None, typer.Option(help="LiteLLM id or cli:claude (default: LLM_MODEL).")
+    ] = None,
     database_url: Annotated[str | None, typer.Option(help="Default: DATABASE_URL.")] = None,
 ) -> None:
     from tubelore_evals.generate import generate_items
@@ -35,7 +37,7 @@ def generate(
         items = generate_items(
             conn,
             workspace,
-            LiteLLMCompleter(),
+            make_completer(settings, model),
             model=model or settings.llm_model,
             per_channel=per_channel,
             seed=seed,
@@ -64,7 +66,7 @@ def run(
     retries: Annotated[int, typer.Option(help="Judge retries on 429.")] = 4,
     database_url: Annotated[str | None, typer.Option(help="Default: DATABASE_URL.")] = None,
 ) -> None:
-    from tubelore_brain.answer import LiteLLMClient
+    from tubelore_brain.llm import make_llm_client
     from tubelore_core.embeddings import FastEmbedEmbedder
 
     settings = get_settings()
@@ -73,9 +75,9 @@ def run(
     extra = {}
     if answers:
         extra = {
-            "llm": LiteLLMClient(),
+            "llm": make_llm_client(settings, llm_model),
             "llm_model": llm_model,
-            "judge": LiteLLMCompleter(),
+            "judge": make_completer(settings, judge_model or llm_model),
             "judge_model": judge_model or llm_model,
             "delay": delay,
             "retries": retries,

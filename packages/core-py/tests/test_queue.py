@@ -62,3 +62,21 @@ def test_skip_locked_between_connections(conn, db_url):
         assert claim(c2, ["k"]) is None
         c1.rollback()
         c2.rollback()
+
+
+def test_claim_reclaims_job_whose_worker_died(conn):
+    jid = enqueue(conn, "ingest", {"video": "a"})
+    assert claim(conn, ["ingest"]).id == jid
+    # Simulate a worker that crashed 20 minutes ago while holding the job.
+    conn.execute("update jobs set locked_at = now() - interval '20 minutes' where id = %s", (jid,))
+    job = claim(conn, ["ingest"], stale_after_s=900)
+    assert job.id == jid
+    assert job.attempts == 2
+
+
+def test_claim_does_not_steal_job_still_being_worked(conn):
+    jid = enqueue(conn, "ingest", {"video": "a"})
+    assert claim(conn, ["ingest"]).id == jid
+    conn.execute("update jobs set locked_at = now() - interval '5 minutes' where id = %s", (jid,))
+    assert claim(conn, ["ingest"], stale_after_s=900) is None
+    assert conn.execute("select attempts from jobs where id=%s", (jid,)).fetchone()[0] == 1

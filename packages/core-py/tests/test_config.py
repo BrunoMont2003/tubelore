@@ -1,4 +1,7 @@
-from tubelore_core.config import Settings, get_settings
+import os
+
+from tubelore_core import config
+from tubelore_core.config import DEFAULT_LLM_MODEL, Settings, get_settings
 
 
 def test_defaults(monkeypatch):
@@ -6,7 +9,10 @@ def test_defaults(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     s = Settings(_env_file=None)
     assert s.embedding_dim == 768
-    assert s.llm_model == "gemini/gemini-flash-latest"
+    assert s.llm_model == DEFAULT_LLM_MODEL
+    assert s.llm_model.startswith("groq/")
+    assert s.llm_api_base == ""
+    assert s.llm_api_key.get_secret_value() == ""
     assert s.embedding_model == "google/embeddinggemma-300m"
     assert s.brain_url == "http://localhost:8001"
 
@@ -22,15 +28,36 @@ def test_env_overrides(monkeypatch):
 
 
 def test_secrets_not_in_repr(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "super-secret")
+    monkeypatch.setenv("LLM_API_KEY", "super-secret")
     monkeypatch.setenv("BRAIN_INTERNAL_TOKEN", "tok-secret")
     s = Settings(_env_file=None)
     assert "super-secret" not in repr(s)
     assert "tok-secret" not in repr(s)
-    assert s.gemini_api_key.get_secret_value() == "super-secret"
+    assert s.llm_api_key.get_secret_value() == "super-secret"
 
 
 def test_get_settings_cached(monkeypatch):
     get_settings.cache_clear()
     assert get_settings() is get_settings()
     get_settings.cache_clear()
+
+
+def test_env_file_exported_without_overriding(monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("GROQ_API_KEY=from-file\nOPENAI_API_KEY=from-file\n")
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "from-env")
+    try:
+        Settings()
+        assert os.environ["GROQ_API_KEY"] == "from-file"
+        assert os.environ["OPENAI_API_KEY"] == "from-env"
+    finally:
+        os.environ.pop("GROQ_API_KEY", None)
+
+
+def test_explicit_no_env_file_exports_nothing(monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=from-file\n")
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    Settings(_env_file=None)
+    assert "ANTHROPIC_API_KEY" not in os.environ
