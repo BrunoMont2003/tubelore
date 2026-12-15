@@ -24,7 +24,7 @@ LLM provider key:
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql://tubelore:tubelore@localhost:54329/tubelore` | |
 | `DATABASE_URL_TEST` | `postgresql://tubelore:tubelore@localhost:54329/tubelore_test` | integration tests skip when unreachable |
-| `LLM_MODEL` | `groq/llama-3.3-70b-versatile` | provider-agnostic, see below |
+| `LLM_MODEL` | `groq/qwen/qwen3.8-27b` | provider-agnostic, see below |
 | `LLM_API_KEY` | — | optional generic key passed to LiteLLM; leave unset to use the provider's own variable |
 | `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
 | `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |
@@ -38,10 +38,10 @@ LLM provider key:
 
 | Value | Needs |
 | --- | --- |
-| `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` (free tier) |
+| `groq/qwen/qwen3.8-27b` | `GROQ_API_KEY` (free tier) |
 | `openrouter/meta-llama/llama-3.3-70b-instruct` | `OPENROUTER_API_KEY` |
 | `gemini/gemini-flash-latest` | `GEMINI_API_KEY` (free-tier availability depends on your Google project) |
-| `cli:claude` or `cli:claude:sonnet` | Claude Code installed and logged in (`claude`) |
+| `cli:claude` (Haiku) or `cli:claude:sonnet` | Claude Code installed and logged in (`claude`) |
 
 Any other LiteLLM id works too (`openai/...`, `anthropic/...`, `ollama/...`).
 

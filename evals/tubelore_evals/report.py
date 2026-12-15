@@ -60,6 +60,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         for key, label in ANSWER_ROWS:
             lines.append(f"| {label} | {_fmt(answers[key])} |")
         lines.append(f"| judged items | {answers['judged']} |")
+        lines.append(f"| errored items (excluded) | {answers.get('errors', 0)} |")
     return "\n".join(lines) + "\n"
 
 

@@ -81,12 +81,57 @@ def run(
     once: bool = typer.Option(False, "--once", help="Exit when the queue is empty."),
     max_jobs: int = typer.Option(None, "--max-jobs", help="Stop after N jobs."),
     kinds: Annotated[list[str] | None, typer.Option("--kinds", help="Job kinds to claim.")] = None,
+    delay: float = typer.Option(
+        5.0, "--delay", min=0, help="Seconds between YouTube requests (+/-30% jitter)."
+    ),
+    max_cooldowns: int = typer.Option(
+        None, "--max-cooldowns", min=0, help="Give up after N rate-limit cooldowns."
+    ),
+    cooldown: float = typer.Option(600.0, "--cooldown", min=0, help="First 429 cooldown (s)."),
+    cooldown_factor: float = typer.Option(2.0, "--cooldown-factor", min=1, help="Growth per 429."),
+    cooldown_cap: float = typer.Option(7200.0, "--cooldown-cap", min=0, help="Max cooldown (s)."),
 ) -> None:
     """Run the job loop."""
     deps = build_deps()
+    deps.config.request_delay_s = delay
+    deps.config.cooldown_start_s = cooldown
+    deps.config.cooldown_factor = cooldown_factor
+    deps.config.cooldown_cap_s = cooldown_cap
     with connect(ctx.obj) as conn:
-        n = runner.run_jobs(conn, deps, once=once, max_jobs=max_jobs, kinds=kinds or None)
+        try:
+            n = runner.run_jobs(
+                conn,
+                deps,
+                once=once,
+                max_jobs=max_jobs,
+                kinds=kinds or None,
+                max_cooldowns=max_cooldowns,
+            )
+        except runner.MaxCooldownsReached as e:
+            typer.echo(f"processed {e.processed} jobs")
+            typer.echo(
+                f"giving up after {e.cooldowns} cooldown(s): YouTube is still rate limiting "
+                "(429). Jobs stay queued; run again later."
+            )
+            return
     typer.echo(f"processed {n} jobs")
+
+
+@app.command()
+def retry(
+    ctx: typer.Context,
+    workspace_id: str,
+    only_rate_limited: bool = typer.Option(
+        False, "--only-rate-limited", help="Only jobs whose last error is a 429."
+    ),
+) -> None:
+    """Requeue the workspace's failed ingest jobs (videos back to pending)."""
+    with connect(ctx.obj) as conn:
+        try:
+            n = pipeline.retry_failed(conn, workspace_id, only_rate_limited)
+        except LookupError as e:
+            raise _fail(str(e)) from e
+    typer.echo(f"requeued {n} jobs")
 
 
 @app.command()

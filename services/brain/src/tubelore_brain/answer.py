@@ -6,7 +6,7 @@ Raw markers never reach the user: a verified marker becomes an inline `[k]` refe
 """
 
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -78,6 +78,8 @@ class MarkerParser:
         self._skip_tail = ""  # a `]` that may be the first half of the closing `]]`
 
     def feed(self, text: str) -> list[str | Marker]:
+        # Some models (gpt-oss) cite with lenticular brackets: treat 【n: "q"】 as [[n: "q"]].
+        text = text.replace("【", "[[").replace("】", "]]")
         data, self._buf = self._buf + text, ""
         out: list[str | Marker] = []
         while data:
@@ -135,8 +137,13 @@ async def stream_answer(
     model: str,
     chunks: list[RetrievedChunk],
     history: list[dict[str, str]],
+    on_dropped: Callable[[Marker], None] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Yield (event, data) pairs: `token`, `citation`, then `done`. Exceptions propagate."""
+    """Yield (event, data) pairs: `token`, `citation`, then `done`. Exceptions propagate.
+
+    `on_dropped` receives every marker that failed verification (in-process diagnostics for
+    evals; never sent to clients, since dropped quotes are unverified model text).
+    """
     parser = MarkerParser()
     numbers: dict[tuple[str, int], int] = {}
     dropped = 0
@@ -153,6 +160,8 @@ async def stream_answer(
             citation = verify(piece.quote, chunk) if chunk else None
             if citation is None:
                 dropped += 1
+                if on_dropped is not None:
+                    on_dropped(piece)
                 continue
             key = (citation.chunk_id, int(citation.start_s))
             if key not in numbers:

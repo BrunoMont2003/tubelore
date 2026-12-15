@@ -9,7 +9,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 # Groq model used when LLM_MODEL is unset (LiteLLM id). Easy to change in one place.
-DEFAULT_LLM_MODEL = "groq/llama-3.3-70b-versatile"
+# Verified against Groq's live model list on 2026-12-13: follows the [[n: "quote"]] format,
+# multilingual, ~3.5 s per cited answer. (llama-3.3-70b-versatile was retired; gpt-oss-120b
+# ignores the marker format.)
+DEFAULT_LLM_MODEL = "groq/qwen/qwen3.8-27b"
 
 
 def _env_path() -> Path:

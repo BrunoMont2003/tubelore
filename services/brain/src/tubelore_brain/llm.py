@@ -221,6 +221,10 @@ def _classify(text: str, status: Any = None) -> LLMError:
 class ClaudeCliClient(_Completes):
     """Claude Code run headless as a tool-less text generator. See the module docstring."""
 
+    # Cheapest model by default: every call spends the user's own subscription quota.
+    # Pick another with `cli:claude:sonnet` / `cli:claude:opus`.
+    DEFAULT_MODEL = "haiku"
+
     def __init__(
         self,
         model: str | None = None,
@@ -228,7 +232,7 @@ class ClaudeCliClient(_Completes):
         executable: str = "claude",
         timeout_s: float = 300.0,
     ):
-        self.model = model or None
+        self.model = model or self.DEFAULT_MODEL
         self.executable = executable
         self.timeout_s = timeout_s
 

@@ -24,19 +24,42 @@ from tubelore_evals.metrics import (
 
 JUDGE_SYSTEM_PROMPT = """\
 You check whether an answer is faithful to the context it was given.
-The answer is faithful when every factual claim in it is supported by the context, with no \
-outside knowledge and no invented details. Answer relevance does not matter, only support.
+The answer is faithful when every factual claim in it is supported by the context excerpts, \
+with no outside knowledge and no invented details. Answer relevance does not matter, only support.
+Bracketed numbers like [1] in the answer refer to the citation list after the answer (verbatim \
+caption quotes), not to the excerpt letters. A claim is supported if any excerpt states it.
 Reply with JSON only: {"faithful": true|false, "reason": "<one short sentence>"}"""
 
 JUDGE_USER_PROMPT = """\
 Question:
 {question}
 
-Context:
+Context excerpts:
 {context}
 
 Answer:
-{answer}"""
+{answer}
+
+Citation list:
+{citations}"""
+
+
+def build_judge_messages(
+    question: str, chunks: list[RetrievedChunk], answer: str, citations: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """Judge input. Excerpts are lettered (A, B, ...) so the answer's citation numbers, which
+    follow first-appearance order, are never mistaken for excerpt positions."""
+    context = "\n\n".join(f"Excerpt {chr(ord('A') + i)}:\n{c.text}" for i, c in enumerate(chunks))
+    cited = "\n".join(f'[{c["n"]}] "{c["quote"]}"' for c in citations) or "(none)"
+    return [
+        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": JUDGE_USER_PROMPT.format(
+                question=question, context=context, answer=answer, citations=cited
+            ),
+        },
+    ]
 
 
 def chunk_end(chunk: RetrievedChunk) -> float:
@@ -88,8 +111,13 @@ async def _collect_answer(llm: LLMClient, model: str, question: str, chunks):
     text: list[str] = []
     citations: list[dict[str, Any]] = []
     done: dict[str, Any] = {}
+    dropped: list[dict[str, Any]] = []
     async for event, data in stream_answer(
-        llm, model, chunks, [{"role": "user", "content": question}]
+        llm,
+        model,
+        chunks,
+        [{"role": "user", "content": question}],
+        on_dropped=lambda m: dropped.append({"n": m.n, "quote": m.quote}),
     ):
         if event == "token":
             text.append(data["text"])
@@ -97,6 +125,7 @@ async def _collect_answer(llm: LLMClient, model: str, question: str, chunks):
             citations.append(data)
         elif event == "done":
             done = data
+    done["dropped_markers"] = dropped
     return "".join(text), citations, done
 
 
@@ -129,6 +158,7 @@ def answer_row(
         "citations": [],
         "emitted": 0,
         "dropped": 0,
+        "dropped_markers": [],
         "answered": False,
         "citation_hit": False,
         "faithful": None,
@@ -139,7 +169,12 @@ def answer_row(
         row["text"] = "(nothing retrieved)"
         return row
     try:
-        text, citations, done = asyncio.run(_collect_answer(llm, llm_model, item.question, chunks))
+        text, citations, done = call_with_retries(
+            lambda: asyncio.run(_collect_answer(llm, llm_model, item.question, chunks)),
+            retries=retries,
+            base_delay=2.0,
+            sleep=sleep,
+        )
     except Exception as e:  # one failing item must not lose the whole run
         row["error"] = f"answer failed: {type(e).__name__}: {e}"
         return row
@@ -148,6 +183,7 @@ def answer_row(
         citations=citations,
         emitted=len(citations),
         dropped=done.get("dropped_citations", 0),
+        dropped_markers=done.get("dropped_markers", []),
         answered=not is_refusal(text, len(citations)),
         citation_hit=citation_hit(
             citations, item.expected_video_id, item.expected_start_s, item.expected_end_s
@@ -155,16 +191,7 @@ def answer_row(
     )
     if not row["answered"]:
         return row
-    context = "\n\n".join(f"[{i}]\n{c.text}" for i, c in enumerate(chunks, start=1))
-    messages = [
-        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": JUDGE_USER_PROMPT.format(
-                question=item.question, context=context, answer=text
-            ),
-        },
-    ]
+    messages = build_judge_messages(item.question, chunks, text, citations)
     try:
         raw = call_with_retries(
             lambda: judge.complete(model=judge_model, messages=messages),

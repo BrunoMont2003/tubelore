@@ -196,7 +196,7 @@ def test_request_delay_sleeps_before_fetching(conn):
     deps.config.request_delay_s = 1.5
     deps.sleep = slept.append
     ingest_video(conn, deps, vid)
-    assert slept == [1.5]
+    assert len(slept) == 1 and 1.5 * 0.7 <= slept[0] <= 1.5 * 1.3
 
 
 def test_run_jobs_processes_sync_then_ingest_and_exits_when_empty(conn):

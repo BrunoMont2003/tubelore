@@ -134,3 +134,35 @@ def test_summarize_answers():
     assert s["citation_hit"] == 0.5  # over all items
     assert s["faithfulness"] == 0.5  # over judged items (2)
     assert s["judged"] == 2
+
+
+def test_summarize_answers_excludes_errored_items_from_rates():
+    ok = {
+        "emitted": 2,
+        "dropped": 0,
+        "answered": True,
+        "citation_hit": True,
+        "faithful": True,
+        "error": None,
+    }
+    refused = {
+        "emitted": 0,
+        "dropped": 0,
+        "answered": False,
+        "citation_hit": False,
+        "faithful": None,
+        "error": None,
+    }
+    errored = {
+        "emitted": 0,
+        "dropped": 0,
+        "answered": False,
+        "citation_hit": False,
+        "faithful": None,
+        "error": "answer failed: RateLimited",
+    }
+    s = summarize_answers([ok, refused, errored, errored])
+    assert s["n"] == 4
+    assert s["errors"] == 2
+    assert s["answer_rate"] == 0.5
+    assert s["citation_hit"] == 0.5

@@ -83,14 +83,18 @@ def is_refusal(text: str, citations: int) -> bool:
 
 
 def summarize_answers(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    emitted = sum(r["emitted"] for r in rows)
-    dropped = sum(r["dropped"] for r in rows)
-    judged = [r["faithful"] for r in rows if r["faithful"] is not None]
+    # Items whose answer call failed (e.g. provider rate limit) say nothing about quality:
+    # they are counted as errors and left out of every rate.
+    measured = [r for r in rows if not r.get("error")]
+    emitted = sum(r["emitted"] for r in measured)
+    dropped = sum(r["dropped"] for r in measured)
+    judged = [r["faithful"] for r in measured if r["faithful"] is not None]
     return {
         "n": len(rows),
-        "answer_rate": mean(1 if r["answered"] else 0 for r in rows),
+        "errors": len(rows) - len(measured),
+        "answer_rate": mean(1 if r["answered"] else 0 for r in measured),
         "citation_validity": citation_validity(emitted, dropped),
-        "citation_hit": mean(1 if r["citation_hit"] else 0 for r in rows),
+        "citation_hit": mean(1 if r["citation_hit"] else 0 for r in measured),
         "faithfulness": mean(1 if f else 0 for f in judged),
         "judged": len(judged),
     }

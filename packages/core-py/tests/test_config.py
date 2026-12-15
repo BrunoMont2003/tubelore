@@ -61,3 +61,11 @@ def test_explicit_no_env_file_exports_nothing(monkeypatch, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     Settings(_env_file=None)
     assert "ANTHROPIC_API_KEY" not in os.environ
+
+
+def test_default_llm_model_is_a_groq_model_that_follows_the_citation_format():
+    # Verified 2026-12-13 against Groq's live model list; llama-3.3-70b-versatile was retired
+    # and gpt-oss-120b ignores the [[n: "quote"]] marker format.
+    from tubelore_core.config import DEFAULT_LLM_MODEL
+
+    assert DEFAULT_LLM_MODEL == "groq/qwen/qwen3.8-27b"

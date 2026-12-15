@@ -224,3 +224,114 @@ def test_write_report_and_markdown(world, conn, embedder, tmp_path):
     assert "| hit@1 |" in md and "| MRR |" in md
     assert "same-language" in md and "cross-lingual" in md
     assert "fake" in md
+
+
+def test_answer_row_retries_rate_limited_answers():
+    from tubelore_brain.llm import RateLimited as BrainRateLimited
+    from tubelore_brain.retrieval import RetrievedChunk
+    from tubelore_evals.runner import answer_row
+
+    segments = [seg(10.0, "porque es la estrategia más sencilla de todas")]
+    chunk = RetrievedChunk(
+        id="c1",
+        text=segments[0]["text"],
+        segments=segments,
+        start_s=10.0,
+        video_youtube_id="v1",
+        title="T",
+        published_at=None,
+    )
+    item = GoldenItem(
+        id="q1",
+        question="¿Por qué?",
+        question_lang="es",
+        source_channel="@x",
+        expected_video_id="v1",
+        expected_start_s=0,
+        expected_end_s=60,
+        kind="synthetic",
+        notes="",
+    )
+
+    class FlakyLLM:
+        calls = 0
+
+        async def stream(self, **kw):
+            FlakyLLM.calls += 1
+            if FlakyLLM.calls == 1:
+                raise BrainRateLimited("try again in 0.01s")
+            yield LLMDelta(text='Es sencilla [[1: "porque es la estrategia más sencilla"]].')
+
+    class Judge:
+        def complete(self, **kw):
+            return '{"faithful": true, "reason": "ok"}'
+
+    sleeps = []
+    row = answer_row(item, [chunk], FlakyLLM(), "m", Judge(), "j", retries=3, sleep=sleeps.append)
+    assert row["error"] is None
+    assert row["answered"] and row["emitted"] == 1
+    assert FlakyLLM.calls == 2 and len(sleeps) == 1
+
+
+def test_judge_sees_citation_numbers_separately_from_context_excerpts():
+    from tubelore_brain.retrieval import RetrievedChunk
+    from tubelore_evals.runner import build_judge_messages
+
+    chunks = [
+        RetrievedChunk(
+            id=f"c{i}",
+            text=f"texto del fragmento {i}",
+            segments=[],
+            start_s=0.0,
+            video_youtube_id="v",
+            title="T",
+            published_at=None,
+        )
+        for i in range(3)
+    ]
+    citations = [{"n": 1, "quote": "texto del fragmento 2"}]
+    msgs = build_judge_messages("¿Qué?", chunks, "Dice algo [1].", citations)
+    user = msgs[-1]["content"]
+    # Excerpts are lettered so "[1]" in the answer cannot be confused with an excerpt number.
+    assert "Excerpt A" in user and "Excerpt C" in user and "[1]\n" not in user.split("Answer:")[0]
+    assert '[1] "texto del fragmento 2"' in user
+    assert "citation list" in msgs[0]["content"].lower()
+
+
+def test_answer_row_records_dropped_markers_for_diagnosis():
+    from tubelore_brain.retrieval import RetrievedChunk
+    from tubelore_evals.runner import answer_row
+
+    segments = [seg(10.0, "porque es la estrategia más sencilla de todas")]
+    chunk = RetrievedChunk(
+        id="c1",
+        text=segments[0]["text"],
+        segments=segments,
+        start_s=10.0,
+        video_youtube_id="v1",
+        title="T",
+        published_at=None,
+    )
+    item = GoldenItem(
+        id="q1",
+        question="¿Por qué?",
+        question_lang="es",
+        source_channel="@x",
+        expected_video_id="v1",
+        expected_start_s=0,
+        expected_end_s=60,
+        kind="synthetic",
+        notes="",
+    )
+
+    class LLM:
+        async def stream(self, **kw):
+            yield LLMDelta(text='Ok [[1: "esto jamás se dijo en el video original"]].')
+
+    class Judge:
+        def complete(self, **kw):
+            return '{"faithful": false, "reason": "x"}'
+
+    row = answer_row(item, [chunk], LLM(), "m", Judge(), "j", retries=0, sleep=lambda s: None)
+    assert row["dropped"] == 1
+    assert row["dropped_markers"] == [{"n": 1, "quote": "esto jamás se dijo en el video original"}]

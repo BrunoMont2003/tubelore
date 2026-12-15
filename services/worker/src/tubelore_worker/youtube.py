@@ -9,8 +9,17 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import yt_dlp
 
+_RATE_LIMITED = re.compile(r"(?<![\w-])429(?![\w-])|too many requests", re.IGNORECASE)
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+class RateLimitedError(Exception):
+    """YouTube answered 429: an environment condition, never a per-video defect."""
+
+
+def is_rate_limited(exc: BaseException) -> bool:
+    return isinstance(exc, RateLimitedError) or bool(_RATE_LIMITED.search(str(exc)))
 
 
 @dataclass(frozen=True)
@@ -126,8 +135,11 @@ class YtDlpLister:
     """Flat listing: cheap, but titles come back translated to the requester's locale."""
 
     def list_videos(self, source: SourceRef) -> Listing:
-        with yt_dlp.YoutubeDL({**_QUIET, "extract_flat": True}) as ydl:
-            data = ydl.extract_info(source_url(source), download=False)
+        try:
+            with yt_dlp.YoutubeDL({**_QUIET, "extract_flat": True}) as ydl:
+                data = ydl.extract_info(source_url(source), download=False)
+        except yt_dlp.utils.DownloadError as e:
+            raise _classify(e) from e
         videos = [
             ListedVideo(e["id"], e.get("title"), _int(e.get("duration")), e.get("url") or "")
             for e in data.get("entries") or []
@@ -143,8 +155,13 @@ class YtDlpCaptionFetcher:
         self._http = http or httpx.Client(timeout=30, follow_redirects=True)
 
     def fetch_info(self, youtube_id: str) -> VideoInfo:
-        with yt_dlp.YoutubeDL(_QUIET) as ydl:
-            data = ydl.extract_info(f"https://www.youtube.com/watch?v={youtube_id}", download=False)
+        try:
+            with yt_dlp.YoutubeDL(_QUIET) as ydl:
+                data = ydl.extract_info(
+                    f"https://www.youtube.com/watch?v={youtube_id}", download=False
+                )
+        except yt_dlp.utils.DownloadError as e:
+            raise _classify(e) from e
         tracks = _tracks(data.get("subtitles"), "creator") + _tracks(
             data.get("automatic_captions"), "auto"
         )
@@ -161,8 +178,14 @@ class YtDlpCaptionFetcher:
 
     def download(self, track: CaptionTrack) -> dict[str, Any]:
         resp = self._http.get(track.url)
+        if resp.status_code == 429:
+            raise RateLimitedError(f"HTTP 429 Too Many Requests: {track.url}")
         resp.raise_for_status()
         return resp.json()
+
+
+def _classify(e: Exception) -> Exception:
+    return RateLimitedError(str(e)) if is_rate_limited(e) else e
 
 
 def _tracks(table: dict | None, kind: str) -> list[CaptionTrack]:

@@ -9,3 +9,4 @@ data/
 .atl/
 vite.config.ts.timestamp-*
 evals/reports/smoke-*
+evals/reports/*.json
