@@ -172,7 +172,9 @@ async def stream_answer(
         return events
 
     messages = build_messages(chunks, history)
-    async for delta in llm.stream(model=model, messages=messages, max_tokens=max_tokens):
+    # Only pass a cap when one is set, so callers without one keep the exact previous call.
+    cap = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    async for delta in llm.stream(model=model, messages=messages, **cap):
         if delta.usage:
             usage = delta.usage
         if delta.text:
