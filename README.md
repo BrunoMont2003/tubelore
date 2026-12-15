@@ -96,4 +96,4 @@ Why the default embedding model is a free local one: [ADR-015](docs/04-decisions
 
 ## License
 
-AGPL-3.0 (planned) — see [ADR-011](docs/04-decisions.md#adr-011-agpl-30-open-core).
+[AGPL-3.0](LICENSE) — see [ADR-011](docs/04-decisions.md#adr-011-agpl-30-open-core).
