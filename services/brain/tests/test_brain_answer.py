@@ -1,0 +1,121 @@
+import pytest
+from conftest import seg
+from test_brain_citations import SEGMENTS, chunk
+from tubelore_brain.answer import LLMDelta, Marker, MarkerParser, build_messages, stream_answer
+
+
+class FakeLLM:
+    def __init__(self, parts, error=None):
+        self.parts, self.error, self.calls = parts, error, []
+
+    async def stream(self, *, model, messages):
+        self.calls.append((model, messages))
+        for p in self.parts:
+            yield p if isinstance(p, LLMDelta) else LLMDelta(text=p)
+        if self.error:
+            raise self.error
+
+
+async def collect(parts, chunks=None):
+    llm = FakeLLM(parts)
+    return [e async for e in stream_answer(llm, "m", chunks or [chunk()], [])]
+
+
+def text_of(events):
+    return "".join(d["text"] for e, d in events if e == "token")
+
+
+def split(s, size):
+    return [s[i : i + size] for i in range(0, len(s), size)]
+
+
+MARKER = '[[1: "porque es la estrategia más sencilla"]]'
+
+
+def test_parser_plain_text_passthrough():
+    p = MarkerParser()
+    assert p.feed("hello [x] world") == ["hello [x] world"]
+
+
+def test_parser_marker_split_across_chunks():
+    p = MarkerParser()
+    out = []
+    for piece in split(f"a {MARKER} b", 3):
+        out += p.feed(piece)
+    out += p.flush()
+    assert "".join(x for x in out if isinstance(x, str)) == "a  b"
+    assert [x for x in out if isinstance(x, Marker)] == [
+        Marker(1, "porque es la estrategia más sencilla")
+    ]
+
+
+def test_parser_max_buffer_flushes_as_text():
+    p = MarkerParser(max_len=20)
+    out = p.feed("see [[ this never closes and keeps going") + p.flush()
+    assert "".join(out) == "see [[ this never closes and keeps going"
+
+
+def test_parser_unfinished_marker_at_end_flushed_as_text():
+    p = MarkerParser()
+    assert p.feed('x [[1: "abc') == ["x "]
+    assert p.flush() == ['[[1: "abc']
+
+
+async def test_stream_replaces_markers_and_emits_citation():
+    events = await collect(["Es ", *split(f"simple {MARKER}.", 4)])
+    assert text_of(events) == "Es simple [1]."
+    citations = [d for e, d in events if e == "citation"]
+    assert citations == [
+        {
+            "n": 1,
+            "video_youtube_id": "abc123",
+            "title": "T",
+            "quote": "porque es la estrategia más sencilla",
+            "start_s": 14,
+            "url": "https://www.youtube.com/watch?v=abc123&t=14s",
+        }
+    ]
+    assert events[-1] == (
+        "done",
+        {"dropped_citations": 0, "retrieved": 1, "usage": None},
+    )
+    assert events.index(("citation", citations[0])) < events.index(("token", {"text": "[1]"}))
+
+
+async def test_repeated_citation_reuses_number_and_numbers_by_first_appearance():
+    second = '[[1: "gracias por ver el vídeo"]]'
+    events = await collect([f"A {second} B {MARKER} C {second}"])
+    assert text_of(events) == "A [1] B [2] C [1]"
+    assert [d["n"] for e, d in events if e == "citation"] == [1, 2]
+
+
+async def test_unverifiable_markers_removed_and_counted():
+    parts = ['A [[1: "frase inventada que no existe"]] B [[9: "gracias por ver"]] C [[oops]]']
+    events = await collect(parts)
+    assert text_of(events) == "A  B  C "
+    assert not [e for e, _ in events if e == "citation"]
+    assert events[-1][1]["dropped_citations"] == 3
+
+
+async def test_usage_reported_in_done():
+    usage = {"prompt_tokens": 5, "completion_tokens": 2}
+    events = await collect(["hi", LLMDelta(usage=usage)])
+    assert events[-1][1]["usage"] == usage
+
+
+def test_build_messages_numbers_context_and_keeps_history():
+    c2 = chunk([seg(0.0, "otro texto")], "zzz")
+    history = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
+    msgs = build_messages([chunk(), c2], history)
+    assert msgs[0]["role"] == "system"
+    assert "[1] (video: T)" in msgs[0]["content"] and "[2] (video: T)" in msgs[0]["content"]
+    assert SEGMENTS[0]["text"] in msgs[0]["content"]
+    assert "[[n:" in msgs[0]["content"]
+    assert msgs[1:] == history
+
+
+@pytest.mark.parametrize("n", [1])
+async def test_llm_error_propagates(n):
+    llm = FakeLLM(["x"], error=RuntimeError("boom"))
+    with pytest.raises(RuntimeError):
+        _ = [e async for e in stream_answer(llm, "m", [chunk()], [])]
