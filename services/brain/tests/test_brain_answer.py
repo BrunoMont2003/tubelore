@@ -6,10 +6,11 @@ from tubelore_brain.answer import LLMDelta, Marker, MarkerParser, build_messages
 
 class FakeLLM:
     def __init__(self, parts, error=None):
-        self.parts, self.error, self.calls = parts, error, []
+        self.parts, self.error, self.calls, self.max_tokens = parts, error, [], []
 
-    async def stream(self, *, model, messages):
+    async def stream(self, *, model, messages, max_tokens=None):
         self.calls.append((model, messages))
+        self.max_tokens.append(max_tokens)
         for p in self.parts:
             yield p if isinstance(p, LLMDelta) else LLMDelta(text=p)
         if self.error:
@@ -150,3 +151,16 @@ async def test_stream_answer_reports_dropped_markers_to_optional_callback():
     ]
     assert events[-1][1]["dropped_citations"] == 1
     assert seen == [Marker(1, "frase que no existe en los subtitulos para nada")]
+
+
+async def test_stream_answer_passes_max_tokens_to_the_llm():
+    llm = FakeLLM(["ok"])
+    events = [e async for e in stream_answer(llm, "m", [chunk()], [], max_tokens=640)]
+    assert text_of(events) == "ok"
+    assert llm.max_tokens == [640]
+
+
+async def test_stream_answer_without_max_tokens_leaves_the_provider_default():
+    llm = FakeLLM(["ok"])
+    _ = [e async for e in stream_answer(llm, "m", [chunk()], [])]
+    assert llm.max_tokens == [None]

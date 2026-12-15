@@ -139,3 +139,16 @@ async def test_healthz_still_open(pool, embedder):
     async with make_client(pool, embedder, FakeLLM([])) as client:
         r = await client.get("/healthz")
     assert r.json() == {"status": "ok"}
+
+
+async def test_answer_caps_output_tokens_from_settings(pool, embedder, seeded):
+    ws, _ = seeded
+    llm = FakeLLM(["ok"])
+    settings = Settings(brain_internal_token=TOKEN, llm_max_tokens=321)
+    app = create_app(pool=pool, embedder=embedder, llm=llm, settings=settings)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        r = await client.post("/v1/answer", json=body_for(ws), headers=AUTH)
+    assert r.status_code == 200
+    assert [e for e, _ in parse_sse(r.text)][-1] == "done"
+    assert llm.max_tokens == [321]

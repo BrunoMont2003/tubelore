@@ -28,6 +28,7 @@ LLM provider key:
 | `LLM_API_KEY` | — | optional generic key passed to LiteLLM; leave unset to use the provider's own variable |
 | `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
 | `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |
+| `LLM_MAX_TOKENS` | `800` | output cap per answer; Groq's free tier rejects requests whose expected output exceeds its 1,000 tokens/minute limit. `0` = no cap |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`... | — | the provider's standard variable; the repo-root `.env` is exported to the process environment (existing variables win) so LiteLLM finds it |
 | `EMBEDDING_MODEL` | `google/embeddinggemma-300m` | local via fastembed (free, slow on CPU); or an API model via LiteLLM, e.g. `openai/text-embedding-3-small` (`OPENAI_API_KEY`, ~US$0.02 per 1M tokens). Changing it requires `tubelore-worker reindex` |
 | `EMBEDDING_DIM` | `768` | must match the `chunks.embedding` column |

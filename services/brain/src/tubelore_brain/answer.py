@@ -138,6 +138,7 @@ async def stream_answer(
     chunks: list[RetrievedChunk],
     history: list[dict[str, str]],
     on_dropped: Callable[[Marker], None] | None = None,
+    max_tokens: int | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Yield (event, data) pairs: `token`, `citation`, then `done`. Exceptions propagate.
 
@@ -170,7 +171,10 @@ async def stream_answer(
             events.append(("token", {"text": f"[{numbers[key]}]"}))
         return events
 
-    async for delta in llm.stream(model=model, messages=build_messages(chunks, history)):
+    messages = build_messages(chunks, history)
+    # Only pass a cap when one is set, so callers without one keep the exact previous call.
+    cap = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    async for delta in llm.stream(model=model, messages=messages, **cap):
         if delta.usage:
             usage = delta.usage
         if delta.text:

@@ -183,7 +183,10 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
                     yield _sse("token", {"text": NO_ANSWER_TEXT})
                     yield _sse("done", {"dropped_citations": 0, "retrieved": 0, "usage": None})
                     return
-                async for event, data in stream_answer(llm_client, model, chunks, history):
+                answer = stream_answer(
+                    llm_client, model, chunks, history, max_tokens=state.settings.llm_max_tokens
+                )
+                async for event, data in answer:
                     yield _sse(event, data)
             except Exception:
                 log.exception("answer failed")
