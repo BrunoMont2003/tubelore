@@ -11,7 +11,7 @@ internet -> Caddy (:443, basic auth) -> gateway (Node) -> brain (Python) -> Post
 ## Requirements
 
 - A Linux VM with Docker and at least **4 GB RAM** (the local embedding model uses ~1.5 GB).
-  Oracle Cloud Always Free (ARM) or a small Hetzner VM both work; images build on the VM, so
+  Oracle Cloud Always Free (ARM) or a small Hetzner VM both work; images can build on the VM, so
   ARM and x86 are both fine.
 - Either a domain whose DNS `A` record points to the VM with ports 80/443 open, or a
   [Cloudflare Tunnel](#behind-a-cloudflare-tunnel) (no inbound ports at all).
@@ -103,8 +103,16 @@ if the worker logs `429` cooldowns, run the worker from a home machine instead (
 
 ## Update and back up
 
+Without [continuous deployment](#continuous-deployment), update by hand from the clone
+(with the deployer installed, never do this: it checks out detached commits for you):
+
 ```bash
 git pull && $COMPOSE up -d --build
+```
+
+Back up the database at any time:
+
+```bash
 $COMPOSE exec db pg_dump -U tubelore tubelore | gzip > tubelore-$(date +%F).sql.gz
 ```
 
@@ -121,12 +129,19 @@ builds `linux/arm64` images on native ARM runners and pushes
 **One-time GHCR step.** Packages are private on first publish. Either make the three packages
 (`tubelore/python`, `tubelore/gateway`, `tubelore/web`) public in the GitHub package settings,
 or run `docker login ghcr.io` on the VM with a token that has `read:packages`.
+Anonymous GHCR answers `denied` both for a private package and for one that was never
+published, so until the first image is published and made public the deployer logs
+`cannot inspect ...: denied` every tick. That is expected before the first merge to `main`.
 
 **VM setup** (as the `ubuntu` user, who must be in the `docker` group). Clone the public repo
 and keep the `.env` you already created in the Configure section inside the clone:
 
 ```bash
 git clone https://github.com/brunomont2003/tubelore ~/tubelore
+# Or, if ~/tubelore is an older copy without .git, turn it into a clone in place
+# (untracked files such as .env are kept):
+#   cd ~/tubelore && git init -q && git remote add origin https://github.com/brunomont2003/tubelore
+#   git fetch -q origin && git checkout -q -f --detach origin/main
 sudo cp ~/tubelore/infra/deploy/tubelore-deploy.default /etc/default/tubelore-deploy
 sudo install -d -o ubuntu /var/lib/tubelore-deploy
 sudo cp ~/tubelore/infra/deploy/tubelore-deploy.{service,timer} /etc/systemd/system/
@@ -141,9 +156,12 @@ Every 2 minutes the deployer fetches `origin/main`. If the tip is already deploy
 nothing. If its three images are not published yet it logs `waiting for images for <sha>` and
 tries again next tick. Otherwise it checks out the commit (detached; untracked files such as
 `.env` are kept), runs `docker compose pull` and `up -d --remove-orphans` with
-`TUBELORE_IMAGES` / `TUBELORE_TAG=sha-<sha>`, waits for `brain` to be healthy
-(`HEALTH_TIMEOUT`, default 300 s) and only then records the sha. A failed deploy records
-nothing and is retried.
+`TUBELORE_IMAGES` / `TUBELORE_TAG=sha-<sha>` (`--no-build`: production only runs published
+images), waits for `brain` to be healthy (`HEALTH_TIMEOUT`, default 300 s) and only then
+records the sha. A failed deploy records nothing and is retried. A registry error other than
+"not published yet" (for example `denied` on a private package without login) fails the run
+and shows up in the journal. `PROFILES` is comma-separated (`tunnel,worker`); empty enables no
+profile.
 
 **Logs:** `journalctl -u tubelore-deploy` (timer state: `systemctl list-timers tubelore-deploy`).
 

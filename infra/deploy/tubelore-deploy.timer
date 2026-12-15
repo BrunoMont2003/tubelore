@@ -4,7 +4,6 @@ Description=Run the Tubelore deployer every 2 minutes
 [Timer]
 OnBootSec=1min
 OnUnitActiveSec=2min
-Persistent=true
 Unit=tubelore-deploy.service
 
 [Install]

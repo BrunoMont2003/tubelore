@@ -7,7 +7,7 @@
 set -euo pipefail
 
 CONFIG_FILE="${DEPLOY_CONFIG:-/etc/default/tubelore-deploy}"
-VARS=(REPO_DIR BRANCH IMAGES PROFILES STATE_DIR HEALTH_TIMEOUT HEALTH_INTERVAL)
+VARS=(REPO_DIR BRANCH IMAGES PROFILES STATE_DIR HEALTH_TIMEOUT HEALTH_INTERVAL LOCK_STALE_AFTER)
 
 # Precedence: environment > config file > defaults.
 saved=()
@@ -25,24 +25,41 @@ done
 : "${REPO_DIR:=/home/ubuntu/tubelore}"
 : "${BRANCH:=main}"
 : "${IMAGES:=ghcr.io/brunomont2003/tubelore}"
-: "${PROFILES:=tunnel}"
+# An explicitly empty PROFILES enables no profile, so `=` rather than `:=`.
+: "${PROFILES=tunnel}"
 : "${STATE_DIR:=/var/lib/tubelore-deploy}"
 : "${HEALTH_TIMEOUT:=300}"
 : "${HEALTH_INTERVAL:=5}"
+: "${LOCK_STALE_AFTER:=900}"
 
 log() { echo "tubelore-deploy: $*"; }
 
 mkdir -p "$STATE_DIR"
 
-# Lock: mkdir is atomic and portable; a dead holder's lock is reclaimed.
+# Lock: mkdir is atomic and portable (flock is missing on macOS, where the tests run). A lock is
+# reclaimed only when its holder is dead, or when it has no pid yet and is older than
+# LOCK_STALE_AFTER seconds (a fresh pid-less lock belongs to a run that is starting).
 LOCK="$STATE_DIR/lock"
-if ! mkdir "$LOCK" 2>/dev/null; then
+lock_is_stale() {
+  local holder
   holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then
-    log "another run is in progress (pid $holder), skipping"
+  if [[ -n "$holder" ]]; then
+    if kill -0 "$holder" 2>/dev/null; then return 1; fi
+  else
+    [[ -n "$(find "$LOCK" -maxdepth 0 -mmin "+$((LOCK_STALE_AFTER / 60))" 2>/dev/null)" ]]
+  fi
+}
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if ! lock_is_stale; then
+    log "another run is in progress, skipping"
     exit 0
   fi
   log "reclaiming stale lock"
+  rm -rf "$LOCK"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    log "another run reclaimed the lock first, skipping"
+    exit 0
+  fi
 fi
 echo $$ >"$LOCK/pid"
 trap 'rm -rf "$LOCK"' EXIT
@@ -57,9 +74,15 @@ if [[ "$target" == "$recorded" ]]; then
 fi
 
 for name in python gateway web; do
-  if ! docker manifest inspect "$IMAGES/$name:sha-$target" >/dev/null 2>&1; then
-    log "waiting for images for $target"
-    exit 0
+  image="$IMAGES/$name:sha-$target"
+  if ! err="$(docker manifest inspect "$image" 2>&1 >/dev/null)"; then
+    # Only "not published yet" means wait; auth or network errors must surface in the journal.
+    if [[ "$err" =~ manifest\ unknown|no\ such\ manifest|not\ found ]]; then
+      log "waiting for images for $target"
+      exit 0
+    fi
+    log "cannot inspect $image: $err" >&2
+    exit 1
   fi
 done
 
@@ -70,12 +93,14 @@ export TUBELORE_IMAGES="$IMAGES"
 export TUBELORE_TAG="sha-$target"
 
 compose=(docker compose -f infra/compose.prod.yml --env-file .env)
-for p in ${PROFILES//,/ }; do
-  compose+=(--profile "$p")
+IFS=, read -r -a profiles <<<"$PROFILES"
+for p in ${profiles[@]+"${profiles[@]}"}; do
+  if [[ -n "$p" ]]; then compose+=(--profile "$p"); fi
 done
 
 "${compose[@]}" pull
-"${compose[@]}" up -d --remove-orphans
+# --no-build: production only runs CI-published images, never builds from the checkout.
+"${compose[@]}" up -d --remove-orphans --no-build
 
 deadline=$((SECONDS + HEALTH_TIMEOUT))
 while :; do

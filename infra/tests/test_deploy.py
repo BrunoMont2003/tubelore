@@ -19,8 +19,9 @@ STUB_DOCKER = """#!/usr/bin/env bash
 echo "docker $* [IMAGES=${TUBELORE_IMAGES-} TAG=${TUBELORE_TAG-}]" >> "$STUB_LOG"
 case "$*" in
   "manifest inspect "*)
+    if [[ -n "${STUB_MANIFEST_ERROR:-}" ]]; then echo "$STUB_MANIFEST_ERROR" >&2; exit 1; fi
     for name in ${STUB_MISSING:-}; do
-      [[ "$*" == *"/$name:"* ]] && exit 1
+      if [[ "$*" == *"/$name:"* ]]; then echo "manifest unknown" >&2; exit 1; fi
     done
     exit 0 ;;
   *" up "*) exit "${STUB_UP_EXIT:-0}" ;;
@@ -147,7 +148,9 @@ def test_deploys_target(rig: Rig):
     base = f"docker compose -f infra/compose.prod.yml --env-file {ENV_FILE} --profile tunnel"
     tag_env = f"[IMAGES={IMAGES} TAG=sha-{target}]"
     pull = next(i for i, c in enumerate(calls) if c == f"{base} pull {tag_env}")
-    up = next(i for i, c in enumerate(calls) if c == f"{base} up -d --remove-orphans {tag_env}")
+    up = next(
+        i for i, c in enumerate(calls) if c == f"{base} up -d --remove-orphans --no-build {tag_env}"
+    )
     assert pull < up
     assert rig.recorded() == target
 
@@ -183,3 +186,80 @@ def test_lock_held_skips(rig: Rig):
     assert rig.docker_calls() == []
     assert rig.head() == before
     assert rig.recorded() is None
+
+
+def _compose_calls(rig: Rig, verb: str) -> list[str]:
+    return [c for c in rig.docker_calls() if c.startswith("docker compose") and f" {verb} " in c]
+
+
+def test_empty_profiles_disables_profiles(rig: Rig):
+    target = rig.commit("two")
+    r = rig.run(PROFILES="")
+    assert r.returncode == 0, r.stderr
+    base = f"docker compose -f infra/compose.prod.yml --env-file {ENV_FILE}"
+    assert f"{base} pull [IMAGES={IMAGES} TAG=sha-{target}]" in rig.docker_calls()
+    assert not any("--profile" in c for c in rig.docker_calls())
+    assert rig.recorded() == target
+
+
+def test_comma_separated_profiles_are_passed_literally(rig: Rig):
+    rig.commit("two")
+    r = rig.run(PROFILES="tunnel,worker,*")
+    assert r.returncode == 0, r.stderr
+    (pull,) = _compose_calls(rig, "pull")
+    assert "--profile tunnel --profile worker --profile * pull" in pull
+    assert "--profile one" not in pull and "--profile two" not in pull
+
+
+def test_registry_error_fails_loudly(rig: Rig):
+    rig.commit("two")
+    before = rig.head()
+    r = rig.run(STUB_MANIFEST_ERROR="denied: denied")
+    assert r.returncode != 0
+    assert "denied: denied" in r.stderr
+    assert "waiting for images" not in r.stdout + r.stderr
+    assert _compose_calls(rig, "pull") == [] and _compose_calls(rig, "up") == []
+    assert rig.head() == before
+    assert rig.recorded() is None
+
+
+def test_fresh_lock_without_pid_is_respected(rig: Rig):
+    rig.commit("two")
+    before = rig.head()
+    rig.state.mkdir()
+    (rig.state / "lock").mkdir()
+    r = rig.run()
+    assert r.returncode == 0, r.stderr
+    assert "another run is in progress" in r.stdout
+    assert rig.docker_calls() == []
+    assert (rig.state / "lock").is_dir()
+    assert rig.head() == before
+    assert rig.recorded() is None
+
+
+def test_stale_lock_without_pid_is_reclaimed(rig: Rig):
+    target = rig.commit("two")
+    rig.state.mkdir()
+    lock = rig.state / "lock"
+    lock.mkdir()
+    old = lock.stat().st_mtime - 3600
+    os.utime(lock, (old, old))
+    r = rig.run()
+    assert r.returncode == 0, r.stderr
+    assert "reclaiming stale lock" in r.stdout
+    assert rig.recorded() == target
+    assert not lock.exists()
+
+
+def test_dead_holder_lock_is_reclaimed(rig: Rig):
+    target = rig.commit("two")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    rig.state.mkdir()
+    lock = rig.state / "lock"
+    lock.mkdir()
+    (lock / "pid").write_text(str(dead.pid))
+    r = rig.run()
+    assert r.returncode == 0, r.stderr
+    assert rig.recorded() == target
+    assert not lock.exists()

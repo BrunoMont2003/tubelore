@@ -52,7 +52,10 @@ jobs:
       - run: pnpm build
 
   images:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Forks cannot push to this registry, so only the upstream repository publishes.
+    if: >-
+      github.repository == 'BrunoMont2003/tubelore'
+      && github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [python, node]
     runs-on: ubuntu-24.04-arm
     permissions:

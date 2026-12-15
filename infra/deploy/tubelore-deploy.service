@@ -8,3 +8,5 @@ Type=oneshot
 # Must be a user in the docker group that owns the clone and its secrets file.
 User=ubuntu
 ExecStart=/home/ubuntu/tubelore/infra/deploy/tubelore-deploy.sh
+# A hung pull must not block every later tick: oneshot units have no start timeout by default.
+TimeoutStartSec=15min
