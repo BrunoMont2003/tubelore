@@ -24,6 +24,10 @@ case "$*" in
       if [[ "$*" == *"/$name:"* ]]; then echo "manifest unknown" >&2; exit 1; fi
     done
     exit 0 ;;
+  *" pull"*)
+    # Simulates the checkout rewriting the running deployer script in place.
+    if [[ -n "${STUB_REWRITE_SCRIPT:-}" ]]; then printf 'exit 42\n' > "$STUB_REWRITE_SCRIPT"; fi
+    exit 0 ;;
   *" up "*) exit "${STUB_UP_EXIT:-0}" ;;
   "image prune "*) exit "${STUB_PRUNE_EXIT:-0}" ;;
   *" ps "*) echo brain-container; exit 0 ;;
@@ -83,6 +87,7 @@ class Rig:
         return self.log.read_text().splitlines()
 
     def run(self, **extra: str) -> subprocess.CompletedProcess:
+        script = Path(extra.pop("_script", str(SCRIPT)))
         env = {
             **os.environ,
             "PATH": f"{self.bindir}:{os.environ['PATH']}",
@@ -97,7 +102,7 @@ class Rig:
             **extra,
         }
         return subprocess.run(
-            ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60
+            ["bash", str(script)], env=env, capture_output=True, text=True, timeout=60
         )
 
 
@@ -323,3 +328,15 @@ def test_failed_deploy_does_not_prune(rig: Rig):
     r = rig.run(STUB_UP_EXIT="1")
     assert r.returncode != 0
     assert not any(c.startswith("docker image prune") for c in rig.docker_calls())
+
+
+def test_script_rewritten_in_place_mid_run_still_completes(rig: Rig):
+    # systemd runs the deployer from the checkout it is about to update; bash reads scripts
+    # lazily, so the whole script must be parsed before anything runs.
+    target = rig.commit("two")
+    running = rig.root / "running-deploy.sh"
+    running.write_text(SCRIPT.read_text())
+    r = rig.run(_script=str(running), STUB_REWRITE_SCRIPT=str(running))
+    assert r.returncode == 0, r.stderr
+    assert running.read_text() == "exit 42\n"
+    assert rig.recorded() == target
