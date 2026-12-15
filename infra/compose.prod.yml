@@ -7,7 +7,7 @@ x-python: &python
   build:
     context: ..
     dockerfile: infra/docker/python.Dockerfile
-  image: tubelore-python
+  image: ${TUBELORE_IMAGES:-tubelore}/python:${TUBELORE_TAG:-local}
   env_file: ../.env
   environment:
     DATABASE_URL: postgresql://tubelore:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/tubelore
@@ -66,6 +66,7 @@ services:
     profiles: ["worker"]
 
   gateway:
+    image: ${TUBELORE_IMAGES:-tubelore}/gateway:${TUBELORE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/node.Dockerfile
@@ -81,6 +82,7 @@ services:
     restart: unless-stopped
 
   web:
+    image: ${TUBELORE_IMAGES:-tubelore}/web:${TUBELORE_TAG:-local}
     build:
       context: ..
       dockerfile: infra/docker/node.Dockerfile

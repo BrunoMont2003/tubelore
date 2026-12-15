@@ -95,6 +95,29 @@ def test_only_web_publishes_ports():
     assert published == ["web"]
 
 
+@needs_compose
+def test_images_use_registry_and_tag_when_set():
+    sha = "sha-" + "ab12cd34" * 5
+    env = {**ENV, "TUBELORE_IMAGES": "ghcr.io/brunomont2003/tubelore", "TUBELORE_TAG": sha}
+    services = config("--profile", "tunnel", "--profile", "worker", env=env)
+    base = "ghcr.io/brunomont2003/tubelore"
+    assert services["brain"]["image"] == f"{base}/python:{sha}"
+    assert services["worker"]["image"] == f"{base}/python:{sha}"
+    assert services["gateway"]["image"] == f"{base}/gateway:{sha}"
+    assert services["web"]["image"] == f"{base}/web:{sha}"
+
+
+@needs_compose
+def test_images_default_to_local_and_keep_build():
+    services = config("--profile", "worker")
+    assert services["brain"]["image"] == "tubelore/python:local"
+    assert services["worker"]["image"] == "tubelore/python:local"
+    assert services["gateway"]["image"] == "tubelore/gateway:local"
+    assert services["web"]["image"] == "tubelore/web:local"
+    for name in ("brain", "worker", "gateway", "web"):
+        assert "build" in services[name]
+
+
 @pytest.mark.skipif(shutil.which("cloudflared") is None, reason="cloudflared not installed")
 @pytest.mark.parametrize(
     "url", ["https://tubelore.example.com/v1/workspaces", "https://other.example/x"]
