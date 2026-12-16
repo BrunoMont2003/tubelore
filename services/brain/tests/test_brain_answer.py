@@ -135,13 +135,17 @@ async def test_kept_text_whitespace_is_unchanged_without_dropped_markers():
 
 
 def test_system_prompt_rules_for_language_and_unsupported_claims():
-    assert PROMPT_VERSION == "v1"
+    assert PROMPT_VERSION == "v2"
     rules = SYSTEM_PROMPT.lower()
     # language of the question, even when the context is in another language; quotes stay verbatim
     assert "even when the context is in another language" in rules
     assert "quote stays in the chunk's original language" in rules
     # nothing beyond the context: no background, advice or conclusions of its own
     assert "do not add background, advice or conclusions" in rules
+    # v1 regression: "every sentence must be cited" pushed the model into stitched quotes
+    assert "every sentence must be supported" not in rules
+    assert "one contiguous passage" in rules
+    assert "never join separate passages" in rules
 
 
 async def test_usage_reported_in_done():

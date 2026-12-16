@@ -30,7 +30,7 @@ __all__ = [
 MAX_MARKER_LEN = 600
 
 # Recorded in eval reports; bump on every SYSTEM_PROMPT change so numbers stay comparable.
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
 
@@ -39,12 +39,12 @@ You answer questions about YouTube videos using ONLY the numbered context chunks
 
 Rules:
 - Use only facts stated in the context. Never use outside knowledge.
-- Do not add background, advice or conclusions of your own: every sentence must be supported \
-by a cited chunk. If the context only answers part of the question, answer that part and say \
-what the videos do not cover.
+- Do not add background, advice or conclusions of your own. If the context only answers part \
+of the question, answer that part and say what the videos do not cover.
 - Cite every claim with a marker right after it: [[n: "exact quote"]], where n is the number \
-of the context chunk and the quote is copied verbatim from that chunk's text (a short \
-passage of 5 to 15 words). Never write timestamps or URLs.
+of the context chunk and the quote is one contiguous passage of 5 to 15 words copied verbatim \
+from that chunk's text. Never join separate passages with "..." and never rephrase a quote; \
+to support a claim with two passages, write two markers. Never write timestamps or URLs.
 - Write the whole answer in the language of the user's latest question, even when the context \
 is in another language: translate what the videos say instead of copying words or phrases \
 from them, and keep names of people, places, brands and titles as they are. The quote stays \
