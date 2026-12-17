@@ -1,5 +1,5 @@
 import { parseSseStream } from "./sse";
-import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, Usage, User, Workspace } from "./types";
+import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, TelegramLink, TelegramStatus, Usage, User, Workspace } from "./types";
 
 /** The session is missing or expired; the UI goes back to the sign-in screen. */
 export class UnauthorizedError extends Error {
@@ -30,6 +30,14 @@ export class ByokUnavailableError extends Error {
   }
 }
 
+/** The server has no Telegram bot configured (HTTP 503 telegram_unavailable). */
+export class TelegramUnavailableError extends Error {
+  constructor(message = "Telegram is not enabled on this server") {
+    super(message);
+    this.name = "TelegramUnavailableError";
+  }
+}
+
 async function readBody(res: Response): Promise<any> {
   try {
     return await res.json();
@@ -49,6 +57,9 @@ async function failure(res: Response, fallback?: string): Promise<Error> {
     return new QuotaExceededError(messageOf(res, body), Number(body.limit), Number(body.used), String(body.resets_at));
   }
   if (res.status === 503 && body?.error === "byok_unavailable") return new ByokUnavailableError(messageOf(res, body));
+  if (res.status === 503 && body?.error === "telegram_unavailable") {
+    return new TelegramUnavailableError(messageOf(res, body));
+  }
   return new Error(fallback ? `${fallback} (HTTP ${res.status})` : messageOf(res, body));
 }
 
@@ -127,6 +138,19 @@ export async function saveApiKey(saved: { provider: string; model: string; api_k
 
 export async function deleteApiKey(): Promise<void> {
   await request("/v1/me/api-key", { method: "DELETE" });
+}
+
+export async function getTelegram(signal?: AbortSignal): Promise<TelegramStatus> {
+  return (await request("/v1/me/telegram", { signal })).json();
+}
+
+/** Creates a one-time deep link (valid 10 minutes) that links the Telegram account that opens it. */
+export async function linkTelegram(): Promise<TelegramLink> {
+  return (await request("/v1/me/telegram/link", { method: "POST" })).json();
+}
+
+export async function unlinkTelegram(): Promise<void> {
+  await request("/v1/me/telegram", { method: "DELETE" });
 }
 
 /** POSTs the conversation and yields the gateway's SSE events as they arrive. */
