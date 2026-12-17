@@ -1,5 +1,5 @@
 import { parseSseStream } from "./sse";
-import type { AnswerEvent, SourceProgress, User, Workspace } from "./types";
+import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, Usage, User, Workspace } from "./types";
 
 /** The session is missing or expired; the UI goes back to the sign-in screen. */
 export class UnauthorizedError extends Error {
@@ -9,21 +9,54 @@ export class UnauthorizedError extends Error {
   }
 }
 
-async function errorMessage(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    if (typeof body?.message === "string") return body.message;
-  } catch {
-    // fall through to the generic message
+/** The daily free-question limit is used up (HTTP 429). */
+export class QuotaExceededError extends Error {
+  constructor(
+    message: string,
+    readonly limit: number,
+    readonly used: number,
+    readonly resets_at: string,
+  ) {
+    super(message);
+    this.name = "QuotaExceededError";
   }
-  return `Request failed (HTTP ${res.status})`;
+}
+
+/** The server has no encryption key configured, so own API keys are off (HTTP 503 byok_unavailable). */
+export class ByokUnavailableError extends Error {
+  constructor(message = "Own API keys are not enabled on this server") {
+    super(message);
+    this.name = "ByokUnavailableError";
+  }
+}
+
+async function readBody(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function messageOf(res: Response, body: any): string {
+  return typeof body?.message === "string" ? body.message : `Request failed (HTTP ${res.status})`;
+}
+
+/** Maps a failed response to its typed error: quota, BYOK unavailable, or a plain Error with the gateway message. */
+async function failure(res: Response, fallback?: string): Promise<Error> {
+  const body = await readBody(res);
+  if (res.status === 429 && body?.error === "quota_exceeded") {
+    return new QuotaExceededError(messageOf(res, body), Number(body.limit), Number(body.used), String(body.resets_at));
+  }
+  if (res.status === 503 && body?.error === "byok_unavailable") return new ByokUnavailableError(messageOf(res, body));
+  return new Error(fallback ? `${fallback} (HTTP ${res.status})` : messageOf(res, body));
 }
 
 /** Fetches and throws UnauthorizedError on 401, or an Error with the gateway message on any other failure. */
-async function request(path: string, init?: RequestInit, failure?: string): Promise<Response> {
+async function request(path: string, init?: RequestInit, fallback?: string): Promise<Response> {
   const res = await fetch(path, init);
   if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) throw new Error(failure ? `${failure} (HTTP ${res.status})` : await errorMessage(res));
+  if (!res.ok) throw await failure(res, fallback);
   return res;
 }
 
@@ -74,6 +107,28 @@ export async function removeSource(workspaceId: string, sourceId: string): Promi
   await request(path, { method: "DELETE" });
 }
 
+export async function fetchUsage(signal?: AbortSignal): Promise<Usage> {
+  return (await request("/v1/me/usage", { signal }, "Could not load usage")).json();
+}
+
+export async function fetchModels(signal?: AbortSignal): Promise<ProviderModels[]> {
+  const body = await (await request("/v1/models", { signal }, "Could not load models")).json();
+  return body.providers;
+}
+
+/** Resolves null when nothing is saved; carries only the key hint, never the key itself. */
+export async function getApiKey(signal?: AbortSignal): Promise<SavedApiKey | null> {
+  return (await request("/v1/me/api-key", { signal })).json();
+}
+
+export async function saveApiKey(saved: { provider: string; model: string; api_key: string }): Promise<SavedApiKey> {
+  return (await request("/v1/me/api-key", postJson(saved, "PUT"))).json();
+}
+
+export async function deleteApiKey(): Promise<void> {
+  await request("/v1/me/api-key", { method: "DELETE" });
+}
+
 /** POSTs the conversation and yields the gateway's SSE events as they arrive. */
 export async function* streamAnswer(
   workspaceId: string,
@@ -88,7 +143,9 @@ export async function* streamAnswer(
   });
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok || !res.body) {
-    yield { type: "error", message: await errorMessage(res) };
+    const err = await failure(res);
+    if (err instanceof QuotaExceededError) throw err;
+    yield { type: "error", message: err.message };
     return;
   }
   for await (const { event, data } of parseSseStream(res.body)) {

@@ -57,6 +57,11 @@ export function SourcesPanel({
             >
               <div className="h-full bg-indigo-600" style={{ width: `${pct}%` }} />
             </div>
+            {(s.skipped_videos ?? 0) > 0 && (
+              <p className="mt-0.5 text-xs text-amber-700">
+                {s.skipped_videos} {s.skipped_videos === 1 ? "video" : "videos"} skipped (video limit reached)
+              </p>
+            )}
             {extra.length > 0 && <p className="mt-0.5 text-xs text-slate-500">{extra.join(" · ")}</p>}
           </li>
         );
