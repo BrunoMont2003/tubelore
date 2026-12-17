@@ -111,6 +111,17 @@ Agentic mode (Phase 2): the same steps exposed as tools (`search`, `read_video`,
 `list_videos`) in a LangGraph loop for multi-hop questions ("how did their opinion change
 between 2023 and 2026?").
 
+## Telegram adapter
+
+`POST /v1/telegram/webhook` sits before the session guard (Telegram has no cookie) and is
+protected by the secret header. It returns 200 at once and hands the update to an in-memory
+queue that runs one update per chat at a time and drops repeated `update_id`s (ADR-017). The
+adapter then calls the same answer service as the web route (ownership, stored key or daily
+quota, brain stream) with the last 6 turns from `messages`, and edits the reply message about
+once per second as tokens arrive. Citations are appended as links to the exact second of the
+video. Linking: Settings creates a token (`POST /v1/me/telegram/link`), the user opens
+`https://t.me/<bot>?start=<token>`, and `/start <token>` stores the `telegram_links` row.
+
 ## Data model (first cut)
 
 ```text
@@ -125,10 +136,12 @@ videos(id, youtube_id UNIQUE, channel_youtube_id, title, published_at,
 source_videos(source_id → sources, video_id → videos)          -- many-to-many
 chunks(id, video_id → videos, start_s, end_s, text, segments jsonb,
        language, embedding vector(N), tsv tsvector)
-conversations(id, workspace_id, channel[web|telegram|mcp], external_ref)
-messages(id, conversation_id, role, content, citations jsonb, usage jsonb)
-channel_links(user_id, provider, external_user_id, linked_at)
-link_tokens(token, user_id, provider, expires_at)               -- Telegram deep links
+conversations(id, user_id, workspace_id, channel[telegram], external_ref=chat id, started_at)
+                                                                -- current = latest per chat+workspace
+messages(id, conversation_id, role[user|assistant], content, created_at)
+telegram_links(user_id PK, telegram_user_id UNIQUE, username,
+               workspace_id → workspaces, linked_at)            -- active workspace of the bot
+link_tokens(token_hash PK, user_id, provider[telegram], expires_at) -- SHA-256 of Telegram deep-link tokens
 api_keys(user_id, provider, model, encrypted_key, key_hint)     -- BYOK
 daily_usage(user_id, day, messages)                             -- questions per UTC day
 user_limits(user_id, daily_messages, max_videos)                -- NULL = env default
@@ -142,7 +155,10 @@ query time through `source_videos`.
 
 - Gateway authenticates with Better Auth session cookies (ADR-016); brain trusts only the gateway (shared secret +
   private network).
-- Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token`.
+- Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token` in constant time (mismatch or
+  missing: 401, nothing processed). Link tokens are 32 random bytes, stored only as a SHA-256
+  hash, single-use and valid for 10 minutes; a Telegram account links to one user. The bot
+  answers in private chats only and re-checks workspace ownership on every switch and answer.
 - BYOK keys are encrypted with AES-256-GCM in the gateway (key from `BYOK_ENCRYPTION_KEY`,
   outside the DB), never returned by the API or logged; only the last 4 characters are shown.
   The brain refuses `cli:` models in requests, so a caller cannot spend the owner's CLI
