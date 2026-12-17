@@ -77,12 +77,14 @@ them asked in the other language (English questions about Spanish videos and vic
 | Right video in top 8 results | 95% | 97.5% |
 | …cross-lingual questions only | 94% | 100% |
 | MRR | 0.82 | 0.84 |
-| Answers citing the right moment (±30 s) | 83% | 92.5% |
-| Citations verified against captions | 85% | 88% |
-| Faithful answers (LLM judge, no unsupported claims) | re-run pending | 92.5% |
+| Answers citing the right moment (±30 s) | 82% | 92.5% |
+| Citations verified against captions | 88% | 88% |
+| Faithful answers (LLM judge, no unsupported claims) | 92% | 92.5% |
 
 Unverifiable citations are never shown to the user; the rate above measures how often the
-model quotes the captions accurately.
+model quotes the captions accurately. Answers use `groq/qwen/qwen3.8-27b`, judged by
+`groq/openai/gpt-oss-120b`. @JMZunzu answers use answer prompt v2 (2026-12-17; v0 scored 87% /
+90% / 88% on the three answer rows); @Tom.Bidgood answers were measured with prompt v0.
 
 Why the default embedding model is a free local one: [ADR-015](docs/04-decisions.md#adr-015-local-embeddinggemma-beats-openai-embeddings-on-our-multilingual-eval).
 
