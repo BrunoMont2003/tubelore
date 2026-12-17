@@ -115,3 +115,70 @@ describe("createBrainClient", () => {
     expect(events[1]).toEqual({ type: "error", message: "Brain stream interrupted" });
   });
 });
+
+describe("createBrainClient.checkKey", () => {
+  const input = { model: "groq/qwen/qwen3.8-27b", api_key: "gsk_secret" };
+  const json = (status: number, body: unknown) =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+
+  it("posts {model, api_key} to /v1/check-key with the bearer token", async () => {
+    let seen: { url: string; init: RequestInit } | undefined;
+    const client = createBrainClient({
+      baseUrl: "http://brain:9000/",
+      token: "s3cret",
+      fetch: async (url, init) => {
+        seen = { url: String(url), init: init! };
+        return json(200, { ok: true });
+      },
+    });
+    expect(await client.checkKey(input)).toEqual({ ok: true });
+    expect(seen?.url).toBe("http://brain:9000/v1/check-key");
+    expect(seen?.init.method).toBe("POST");
+    expect((seen?.init.headers as Record<string, string>).authorization).toBe("Bearer s3cret");
+    expect(JSON.parse(seen?.init.body as string)).toEqual(input);
+  });
+
+  for (const error of ["invalid_key", "invalid_model", "provider_error"]) {
+    it(`maps a 400 ${error} body through`, async () => {
+      const client = createBrainClient({ baseUrl: "http://b", token: "t", fetch: async () => json(400, { error, message: "m" }) });
+      expect(await client.checkKey(input)).toEqual({ ok: false, error, message: "m" });
+    });
+  }
+
+  for (const [name, res] of [
+    ["5xx", () => json(500, "boom")],
+    ["401", () => json(401, { detail: "x" })],
+    ["422", () => json(422, { detail: "x" })],
+    ["400 with an unknown error code", () => json(400, { error: "weird", message: "m" })],
+    ["400 with a non-JSON body", () => json(400, "nope")],
+    ["200 without ok", () => json(200, {})],
+  ] as const) {
+    it(`throws BrainUnavailableError on ${name}`, async () => {
+      const client = createBrainClient({ baseUrl: "http://b", token: "t", fetch: async () => res() });
+      await expect(client.checkKey(input)).rejects.toBeInstanceOf(BrainUnavailableError);
+    });
+  }
+
+  it("throws BrainUnavailableError without leaking the key when fetch fails", async () => {
+    const client = createBrainClient({
+      baseUrl: "http://b",
+      token: "t",
+      fetch: async () => {
+        throw new Error("connect failed for gsk_secret");
+      },
+    });
+    const err = await client.checkKey(input).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(BrainUnavailableError);
+    expect((err as Error).message).not.toContain("gsk_secret");
+  });
+
+  it("includes model and api_key in an answer request only when given", async () => {
+    let body: unknown;
+    const client = createBrainClient({
+      baseUrl: "http://b", token: "t",
+      fetch: async (_u, init) => { body = JSON.parse(init!.body as string); return sseResponse([]); },
+    });
+    await collect(await client.answer({ ...request, model: "m", api_key: "k" }));
+    expect(body).toEqual({ ...request, model: "m", api_key: "k" });
+  });
+});

@@ -89,11 +89,20 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
       videos_pending: 0,
       videos_failed: 0,
       videos_no_captions: 0,
+      skipped_videos: 0,
     });
     const jobs = await jobsFor(res!.source.id);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toEqual({ state: "queued", payload: { source_id: res!.source.id } });
     expect((await repo.listSources(a, wsA)).map((s) => s.id)).toEqual([res!.source.id]);
+  });
+
+  it("listSources reports skipped_videos from the source row", async () => {
+    const wsA = one(await repo.listWorkspaces(a)).id;
+    const [src] = await repo.listSources(a, wsA);
+    await sql`update sources set skipped_videos = 7 where id = ${src!.id}`;
+    expect((await repo.listSources(a, wsA))[0]).toMatchObject({ id: src!.id, skipped_videos: 7 });
+    await sql`update sources set skipped_videos = 0 where id = ${src!.id}`;
   });
 
   it("adding the same source again creates no second job and reports created=false", async () => {

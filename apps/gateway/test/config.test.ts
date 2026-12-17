@@ -35,4 +35,39 @@ describe("loadConfig", () => {
     expect(config.corsOrigin).toBe("http://localhost:5173");
     expect(config.authBaseUrl).toBe("http://localhost:5173");
   });
+
+  it("defaults the daily limit to 20 and leaves BYOK disabled", () => {
+    const config = loadConfig(BASE);
+    expect(config.dailyMessageLimit).toBe(20);
+    expect(config.byokEncryptionKey).toBeNull();
+  });
+
+  it("reads DAILY_MESSAGE_LIMIT", () => {
+    expect(loadConfig({ ...BASE, DAILY_MESSAGE_LIMIT: "50" }).dailyMessageLimit).toBe(50);
+  });
+
+  for (const bad of ["0", "-3", "1.5", "abc", "20x", "99999999999"]) {
+    it(`rejects DAILY_MESSAGE_LIMIT=${bad}`, () => {
+      expect(() => loadConfig({ ...BASE, DAILY_MESSAGE_LIMIT: bad })).toThrow(
+        "DAILY_MESSAGE_LIMIT must be a positive integer",
+      );
+    });
+  }
+
+  it("accepts a 64-hex BYOK_ENCRYPTION_KEY", () => {
+    const key = "aB".repeat(32);
+    expect(loadConfig({ ...BASE, BYOK_ENCRYPTION_KEY: key }).byokEncryptionKey).toBe(key);
+  });
+
+  for (const bad of ["abc", "zz".repeat(32), "aa".repeat(31), "aa".repeat(33)]) {
+    it(`rejects a malformed BYOK_ENCRYPTION_KEY (${bad.length} chars) without echoing it`, () => {
+      let message = "";
+      try {
+        loadConfig({ ...BASE, BYOK_ENCRYPTION_KEY: bad });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toBe("BYOK_ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes)");
+    });
+  }
 });
