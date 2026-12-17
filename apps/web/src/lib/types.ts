@@ -21,6 +21,33 @@ export interface SourceProgress {
   videos_pending: number;
   videos_failed: number;
   videos_no_captions: number;
+  /** Videos left out because the owner reached the video limit. */
+  skipped_videos: number;
+}
+
+export interface ApiKeyInfo {
+  provider: string;
+  model: string;
+  key_hint: string;
+}
+
+export interface Usage {
+  day: string;
+  used: number;
+  limit: number;
+  resets_at: string;
+  byok: ApiKeyInfo | null;
+}
+
+export interface SavedApiKey extends ApiKeyInfo {
+  updated_at: string;
+}
+
+export interface ProviderModels {
+  id: string;
+  label: string;
+  models: string[];
+  default: string;
 }
 
 export interface Citation {

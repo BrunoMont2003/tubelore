@@ -2,24 +2,40 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssistantMessage } from "./components/AssistantMessage";
 import { AddForm } from "./components/AddForm";
 import { SignIn } from "./components/SignIn";
+import { Settings } from "./components/Settings";
 import { SourcesPanel } from "./components/SourcesPanel";
 import {
   addSource,
   createWorkspace,
   fetchMe,
   fetchSources,
+  fetchUsage,
   fetchWorkspaces,
+  QuotaExceededError,
   removeSource,
   signOut,
   streamAnswer,
   UnauthorizedError,
 } from "./lib/api";
-import type { ChatTurn, SourceProgress, User, Workspace } from "./lib/types";
+import type { ChatTurn, SourceProgress, Usage, User, Workspace } from "./lib/types";
 
 type Assistant = Extract<ChatTurn, { role: "assistant" }>;
 
 /** How often source progress refreshes while some videos are still being ingested. */
 const SOURCES_POLL_MS = 30_000;
+
+const PROVIDER_LABELS: Record<string, string> = {
+  groq: "Groq",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Google Gemini",
+};
+
+/** Header text for the quota, or for the provider whose key is in use. */
+function usageLabel(u: Usage): string {
+  if (u.byok) return `Using your ${PROVIDER_LABELS[u.byok.provider] ?? u.byok.provider} key`;
+  return `${Math.max(u.limit - u.used, 0)} of ${u.limit} free questions left today`;
+}
 
 /** Sign-in errors the gateway reports when the Google account has no invite. */
 const NO_INVITE_ERRORS = new Set(["unable_to_create_user", "signup_disabled"]);
@@ -75,6 +91,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const [refresh, setRefresh] = useState(0);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
 
   /** Routes a failed call: an expired session returns to sign-in, anything else is the caller's to show. */
   function expired(e: unknown): boolean {
@@ -82,6 +101,15 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     onSignedOut();
     return true;
   }
+
+  /** The header is informational: a failed refresh keeps the last value instead of breaking the page. */
+  function refreshUsage() {
+    fetchUsage()
+      .then(setUsage)
+      .catch((e: Error) => void expired(e));
+  }
+
+  useEffect(refreshUsage, []);
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -136,6 +164,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     const history = [...turns, { role: "user" as const, content: question }];
     setTurns([...history, { role: "assistant", content: "", citations: [], status: "streaming" }]);
     setInput("");
+    setQuotaNotice(null);
     setBusy(true);
     const ctl = new AbortController();
     abort.current = ctl;
@@ -148,8 +177,15 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
         else patchLast((a) => (a.status === "error" ? a : { ...a, status: "done" }));
       }
       patchLast((a) => (a.status === "streaming" ? { ...a, status: "done" } : a));
+      refreshUsage();
     } catch (err) {
-      if (!ctl.signal.aborted && !expired(err)) {
+      if (err instanceof QuotaExceededError) {
+        // Nothing was answered: drop the exchange and give the question back.
+        setTurns((t) => t.slice(0, -2));
+        setInput(question);
+        setQuotaNotice(err.message);
+        refreshUsage();
+      } else if (!ctl.signal.aborted && !expired(err)) {
         patchLast((a) => ({ ...a, status: "error", error: (err as Error).message }));
       }
     } finally {
@@ -224,10 +260,18 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
               ))}
             </select>
           )}
+          {usage && <span className="text-xs text-slate-600">{usageLabel(usage)}</span>}
           <span className="flex flex-col text-right text-xs leading-tight text-slate-600">
             <span className="font-medium text-slate-800">{user.name}</span>
             <span>{user.email}</span>
           </span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Settings
+          </button>
           <button
             type="button"
             onClick={logout}
@@ -284,6 +328,20 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
             <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} />
           ),
         )}
+        {quotaNotice && (
+          <div className="max-w-prose rounded-lg bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+            <p role="alert" className="rounded bg-amber-50 px-2 py-1 text-sm text-amber-800">
+              {quotaNotice}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="mt-2 rounded bg-indigo-600 px-3 py-1.5 text-sm text-white"
+            >
+              Add your own key
+            </button>
+          </div>
+        )}
         <div ref={bottom} />
       </main>
 
@@ -305,6 +363,19 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           Send
         </button>
       </form>
+      {settingsOpen && (
+        <Settings
+          onClose={() => setSettingsOpen(false)}
+          onChanged={() => {
+            refreshUsage();
+            setQuotaNotice(null);
+          }}
+          onExpired={() => {
+            setSettingsOpen(false);
+            onSignedOut();
+          }}
+        />
+      )}
     </div>
   );
 }

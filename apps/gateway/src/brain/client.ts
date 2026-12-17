@@ -5,12 +5,22 @@ export interface BrainRequest {
   workspace_id: string;
   messages: ChatMessage[];
   model?: string;
+  /** The user's own provider key (BYOK); set together with `model`. */
+  api_key?: string;
 }
+
+export type CheckKeyError = "invalid_key" | "invalid_model" | "provider_error";
+export type CheckKeyResult = { ok: true } | { ok: false; error: CheckKeyError; message: string };
 
 export interface BrainClient {
   /** Resolves once the brain accepted the request; rejects with BrainUnavailableError otherwise. */
   answer(request: BrainRequest, signal?: AbortSignal): Promise<AsyncIterable<AnswerEvent>>;
+  /** Asks the brain to try the key with one minimal completion; rejects with BrainUnavailableError when it cannot say. */
+  checkKey(input: { model: string; api_key: string }): Promise<CheckKeyResult>;
 }
+
+const CHECK_KEY_ERRORS: readonly string[] = ["invalid_key", "invalid_model", "provider_error"];
+const CHECK_KEY_TIMEOUT_MS = 30_000;
 
 export class BrainUnavailableError extends Error {
   constructor(message: string) {
@@ -78,7 +88,8 @@ async function* events(body: ReadableStream<Uint8Array>, signal?: AbortSignal): 
 
 export function createBrainClient(options: BrainClientOptions): BrainClient {
   const doFetch = options.fetch ?? fetch;
-  const url = `${options.baseUrl.replace(/\/+$/, "")}/v1/answer`;
+  const base = options.baseUrl.replace(/\/+$/, "");
+  const url = `${base}/v1/answer`;
   return {
     async answer(request, signal) {
       let res: Response;
@@ -101,6 +112,30 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
         throw new BrainUnavailableError(`Brain responded with status ${res.status}`);
       }
       return events(res.body, signal);
+    },
+    async checkKey(input) {
+      let res: Response;
+      try {
+        res = await doFetch(`${base}/v1/check-key`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${options.token}`, "content-type": "application/json" },
+          body: JSON.stringify(input),
+          signal: AbortSignal.timeout(CHECK_KEY_TIMEOUT_MS),
+        });
+      } catch {
+        throw new BrainUnavailableError("Brain request failed");
+      }
+      let payload: any = null;
+      try {
+        payload = await res.json();
+      } catch {
+        // handled below as an unusable response
+      }
+      if (res.status === 200 && payload?.ok === true) return { ok: true };
+      if (res.status === 400 && CHECK_KEY_ERRORS.includes(payload?.error)) {
+        return { ok: false, error: payload.error, message: String(payload.message ?? "") };
+      }
+      throw new BrainUnavailableError(`Brain responded with status ${res.status}`);
     },
   };
 }

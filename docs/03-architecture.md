@@ -117,9 +117,11 @@ between 2023 and 2026?").
 users(id, email, created_at)
 workspaces(id, owner_id → users, name, created_at)
 sources(id, workspace_id → workspaces, kind[channel|playlist|video], youtube_id,
-        title, sync_enabled, last_synced_at)
+        title, sync_enabled, last_synced_at,
+        skipped_videos)                                          -- left out by the video cap
 videos(id, youtube_id UNIQUE, channel_youtube_id, title, published_at,
-       duration_s, language, state, error)
+       duration_s, language, state, error,
+       requested_by → users)                                    -- who first asked; counts to the cap
 source_videos(source_id → sources, video_id → videos)          -- many-to-many
 chunks(id, video_id → videos, start_s, end_s, text, segments jsonb,
        language, embedding vector(N), tsv tsvector)
@@ -127,7 +129,9 @@ conversations(id, workspace_id, channel[web|telegram|mcp], external_ref)
 messages(id, conversation_id, role, content, citations jsonb, usage jsonb)
 channel_links(user_id, provider, external_user_id, linked_at)
 link_tokens(token, user_id, provider, expires_at)               -- Telegram deep links
-api_keys(user_id, provider, encrypted_key)                      -- BYOK
+api_keys(user_id, provider, model, encrypted_key, key_hint)     -- BYOK
+daily_usage(user_id, day, messages)                             -- questions per UTC day
+user_limits(user_id, daily_messages, max_videos)                -- NULL = env default
 jobs(...)                                                       -- Postgres queue
 ```
 
@@ -139,8 +143,12 @@ query time through `source_videos`.
 - Gateway authenticates with Better Auth session cookies (ADR-016); brain trusts only the gateway (shared secret +
   private network).
 - Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token`.
-- BYOK keys encrypted at rest (libsodium / AES-GCM with a key outside the DB).
-- Per-user quotas enforced in the gateway before any LLM call.
+- BYOK keys are encrypted with AES-256-GCM in the gateway (key from `BYOK_ENCRYPTION_KEY`,
+  outside the DB), never returned by the API or logged; only the last 4 characters are shown.
+  The brain refuses `cli:` models in requests, so a caller cannot spend the owner's CLI
+  subscription.
+- Per-user daily question quotas enforced in the gateway before any LLM call; the video cap is
+  enforced by the worker at sync.
 
 ## Repository layout (planned)
 
