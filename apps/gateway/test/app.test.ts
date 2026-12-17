@@ -4,6 +4,7 @@ import { createBrainClient, type BrainClient } from "../src/brain/client.js";
 import type { AuthGateway, AuthUser } from "../src/auth.js";
 import type { SourceProgress, WorkspaceRepository } from "../src/repository.js";
 
+const TRUSTED = "http://localhost:5173";
 const WS = "11111111-1111-4111-8111-111111111111";
 const enc = new TextEncoder();
 
@@ -61,7 +62,7 @@ function post(app: ReturnType<typeof createApp>, id: string, body: unknown, raw 
 
 describe("GET /healthz", () => {
   it("returns ok", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "http://localhost:5173" });
     const res = await app.request("/healthz");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "ok" });
@@ -70,14 +71,14 @@ describe("GET /healthz", () => {
 
 describe("GET /v1/workspaces", () => {
   it("lists workspaces", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "http://localhost:5173" });
     const res = await app.request("/v1/workspaces");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([{ id: WS, name: "Demo", videos_indexed: 3 }]);
   });
 
   it("sends CORS headers for the configured origin", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "http://localhost:5173" });
     const res = await app.request("/v1/workspaces", { headers: { origin: "http://localhost:5173" } });
     expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
   });
@@ -85,7 +86,7 @@ describe("GET /v1/workspaces", () => {
 
 describe("GET /v1/workspaces/:id/sources", () => {
   it("lists each source with its ingest progress", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request(`/v1/workspaces/${WS}/sources`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(SOURCES);
@@ -93,7 +94,7 @@ describe("GET /v1/workspaces/:id/sources", () => {
 
   it("404 on unknown workspace without listing sources", async () => {
     const listSources = vi.fn<WorkspaceRepository["listSources"]>(async () => SOURCES);
-    const app = createApp({ auth: signedIn, repo: { ...repo, listSources }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, listSources }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request("/v1/workspaces/66666666-6666-4666-8666-666666666666/sources");
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
@@ -130,7 +131,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
   for (const [name, body, message] of cases) {
     it(`400 on ${name}`, async () => {
       const brain = neverBrain();
-      const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+      const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
       const res = await post(app, WS, body);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "invalid_request", message });
@@ -140,7 +141,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
 
   it("400 on malformed JSON", async () => {
     const brain = neverBrain();
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await post(app, WS, "{nope", true);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "invalid_request", message: "body must be valid JSON" });
@@ -149,7 +150,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
 
   it("404 on unknown workspace", async () => {
     const brain = neverBrain();
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await post(app, "66666666-6666-4666-8666-666666666666", {
       messages: [{ role: "user", content: "hi" }],
     });
@@ -180,7 +181,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
         return new Response(enc.encode(brainSse), { status: 200, headers: { "content-type": "text/event-stream" } });
       },
     });
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const messages = [{ role: "user", content: "what?" }];
     const res = await post(app, WS, { messages });
 
@@ -210,7 +211,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
       token: "t",
       fetch: async () => new Response("boom", { status: 500 }),
     });
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "brain_unavailable", message: "Brain service unavailable" });
@@ -226,7 +227,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
       },
     });
     const brain = createBrainClient({ baseUrl: "http://brain", token: "t", fetch: async () => new Response(body) });
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     const text = await res.text();
     expect(text).toContain('event: token\ndata: {"text":"a"}\n\n');
@@ -244,7 +245,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
         })();
       },
     };
-    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     const reader = res.body!.getReader();
     await reader.read();
@@ -270,7 +271,7 @@ describe("authentication", () => {
         auth: fakeAuth(null),
         repo: { ...repo, listWorkspaces, listSources, workspaceExists },
         brain,
-        corsOrigin: "*",
+        trustedOrigin: TRUSTED, corsOrigin: "*",
       });
       const res = await app.request(path, {
         method,
@@ -288,21 +289,21 @@ describe("authentication", () => {
 
   it("passes the request headers to the session lookup", async () => {
     const auth = fakeAuth(USER);
-    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     await app.request("/v1/workspaces", { headers: { cookie: "tubelore.session_token=abc" } });
     const headers = vi.mocked(auth.getUser).mock.calls[0]![0];
     expect(headers.get("cookie")).toBe("tubelore.session_token=abc");
   });
 
   it("returns the signed-in user on GET /v1/me", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request("/v1/me");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(USER);
   });
 
   it("401 on GET /v1/me without a session", async () => {
-    const app = createApp({ auth: fakeAuth(null), repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: fakeAuth(null), repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request("/v1/me");
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "unauthorized", message: "Sign in required" });
@@ -310,7 +311,7 @@ describe("authentication", () => {
 
   it("hands /v1/auth/* to the auth handler without requiring a session", async () => {
     const auth = fakeAuth(null);
-    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     for (const [method, path] of [
       ["GET", "/v1/auth/get-session"],
       ["POST", "/v1/auth/sign-in/social"],
@@ -326,10 +327,97 @@ describe("authentication", () => {
 
   it("keeps /healthz public", async () => {
     const auth = fakeAuth(null);
-    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request("/healthz");
     expect(res.status).toBe(200);
     expect(auth.getUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("session guard path tricks", () => {
+  const paths = ["/v1/auth/../workspaces", "/v1/auth/%2e%2e/workspaces", "/v1/./me", "/v1//workspaces"];
+  for (const path of paths) {
+    it(`401 on GET ${path} without a session`, async () => {
+      const app = createApp({ auth: fakeAuth(null), repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+      const res = await app.request(path);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "unauthorized", message: "Sign in required" });
+    });
+  }
+
+  for (const method of ["HEAD", "PUT", "PATCH", "DELETE"]) {
+    it(`401 on ${method} /v1/workspaces without a session`, async () => {
+      const app = createApp({ auth: fakeAuth(null), repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+      const res = await app.request("/v1/workspaces", { method });
+      expect(res.status).toBe(401);
+    });
+  }
+});
+
+describe("origin check on state-changing routes", () => {
+  const FORBIDDEN = { error: "forbidden_origin", message: "Origin not allowed" };
+  const SRC = "33333333-3333-4333-8333-333333333333";
+  const calls = () => ({
+    createWorkspace: vi.fn(repo.createWorkspace),
+    addSource: vi.fn(repo.addSource),
+    removeSource: vi.fn(repo.removeSource),
+    workspaceExists: vi.fn(repo.workspaceExists),
+  });
+  const mutations: [string, string, unknown][] = [
+    ["POST", "/v1/workspaces", { name: "X" }],
+    ["POST", `/v1/workspaces/${WS}/sources`, { ref: "@x" }],
+    ["DELETE", `/v1/workspaces/${WS}/sources/${SRC}`, undefined],
+    ["POST", `/v1/workspaces/${WS}/messages`, { messages: [{ role: "user", content: "hi" }] }],
+  ];
+  const send = (app: ReturnType<typeof createApp>, method: string, path: string, body: unknown, origin?: string) =>
+    app.request(path, {
+      method,
+      headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  for (const [method, path, body] of mutations) {
+    it(`403 on ${method} ${path} from a foreign origin, before auth, repo or brain`, async () => {
+      const brain = neverBrain();
+      const auth = fakeAuth(USER);
+      const fns = calls();
+      const app = createApp({ auth, repo: { ...repo, ...fns }, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
+      const res = await send(app, method, path, body, "https://evil.example.com");
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual(FORBIDDEN);
+      expect(auth.getUser).not.toHaveBeenCalled();
+      for (const fn of Object.values(fns)) expect(fn).not.toHaveBeenCalled();
+      expect(brain.answer).not.toHaveBeenCalled();
+    });
+  }
+
+  it("lets the trusted origin through", async () => {
+    const fns = calls();
+    const app = createApp({ auth: signedIn, repo: { ...repo, ...fns }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+    expect((await send(app, "POST", "/v1/workspaces", { name: "X" }, TRUSTED)).status).toBe(201);
+    expect((await send(app, "POST", `/v1/workspaces/${WS}/sources`, { ref: "@x" }, TRUSTED)).status).toBe(201);
+    expect((await send(app, "DELETE", `/v1/workspaces/${WS}/sources/${SRC}`, undefined, TRUSTED)).status).toBe(204);
+  });
+
+  it("allows requests without an Origin header", async () => {
+    const fns = calls();
+    const app = createApp({ auth: signedIn, repo: { ...repo, ...fns }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+    expect((await send(app, "POST", "/v1/workspaces", { name: "X" })).status).toBe(201);
+    expect(fns.createWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restrict GET from a foreign origin", async () => {
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+    const res = await app.request("/v1/workspaces", { headers: { origin: "https://evil.example.com" } });
+    expect(res.status).toBe(200);
+  });
+
+  it("leaves /v1/auth/* to Better Auth, whatever the origin", async () => {
+    const auth = fakeAuth(null);
+    const app = createApp({ auth, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+    const res = await send(app, "POST", "/v1/auth/sign-in/social", {}, "https://evil.example.com");
+    expect(res.status).toBe(200);
+    expect(auth.handler).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -347,7 +435,7 @@ describe("owner scoping", () => {
   it("passes the signed-in user id to every list call", async () => {
     const listWorkspaces = vi.fn(repo.listWorkspaces);
     const listSources = vi.fn(repo.listSources);
-    const app = createApp({ auth: signedIn, repo: { ...repo, listWorkspaces, listSources }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, listWorkspaces, listSources }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     await app.request("/v1/workspaces");
     await app.request(`/v1/workspaces/${WS}/sources`);
     expect(listWorkspaces).toHaveBeenCalledWith(USER.id);
@@ -356,7 +444,7 @@ describe("owner scoping", () => {
 
   it("lists nothing for a user who owns nothing", async () => {
     const other = fakeAuth({ id: "77777777-7777-4777-8777-777777777777", email: "b@example.com", name: "B" });
-    const app = createApp({ auth: other, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: other, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await app.request("/v1/workspaces");
     expect(await res.json()).toEqual([]);
   });
@@ -375,7 +463,7 @@ describe("owner scoping", () => {
       const listSources = vi.fn(repo.listSources);
       const addSource = vi.fn(repo.addSource);
       const removeSource = vi.fn(repo.removeSource);
-      const app = createApp({ auth: signedIn, repo: { ...repo, listSources, addSource, removeSource }, brain, corsOrigin: "*" });
+      const app = createApp({ auth: signedIn, repo: { ...repo, listSources, addSource, removeSource }, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
       const res = await json(app, method, path, body);
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual(NOT_FOUND);
@@ -390,7 +478,7 @@ describe("owner scoping", () => {
 describe("POST /v1/workspaces", () => {
   it("201 with the new workspace, name trimmed, owned by the caller", async () => {
     const createWorkspace = vi.fn(repo.createWorkspace);
-    const app = createApp({ auth: signedIn, repo: { ...repo, createWorkspace }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, createWorkspace }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", "/v1/workspaces", { name: "  My space  " });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ id: "55555555-5555-4555-8555-555555555555", name: "My space", videos_indexed: 0 });
@@ -398,7 +486,7 @@ describe("POST /v1/workspaces", () => {
   });
 
   it("accepts an 80-char name", async () => {
-    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", "/v1/workspaces", { name: "a".repeat(80) });
     expect(res.status).toBe(201);
   });
@@ -414,7 +502,7 @@ describe("POST /v1/workspaces", () => {
   for (const [label, body, raw] of bad) {
     it(`400 invalid_request on ${label}, creating nothing`, async () => {
       const createWorkspace = vi.fn(repo.createWorkspace);
-      const app = createApp({ auth: signedIn, repo: { ...repo, createWorkspace }, brain: neverBrain(), corsOrigin: "*" });
+      const app = createApp({ auth: signedIn, repo: { ...repo, createWorkspace }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
       const res = await json(app, "POST", "/v1/workspaces", body, raw);
       expect(res.status).toBe(400);
       const out = (await res.json()) as { error: string; message: string };
@@ -426,7 +514,7 @@ describe("POST /v1/workspaces", () => {
 
   it("401 without a session", async () => {
     const createWorkspace = vi.fn(repo.createWorkspace);
-    const app = createApp({ auth: fakeAuth(null), repo: { ...repo, createWorkspace }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: fakeAuth(null), repo: { ...repo, createWorkspace }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", "/v1/workspaces", { name: "x" });
     expect(res.status).toBe(401);
     expect(createWorkspace).not.toHaveBeenCalled();
@@ -438,7 +526,7 @@ describe("POST /v1/workspaces/:id/sources", () => {
 
   it("201 with the new source's progress, parsing the ref", async () => {
     const addSource = vi.fn<WorkspaceRepository["addSource"]>(async () => ({ created: true, source: SOURCES[0]! }));
-    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", path, { ref: "https://www.youtube.com/@JMZunzu/videos" });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual(SOURCES[0]);
@@ -447,7 +535,7 @@ describe("POST /v1/workspaces/:id/sources", () => {
 
   it("200 with the existing source when it was already present", async () => {
     const addSource = vi.fn<WorkspaceRepository["addSource"]>(async () => ({ created: false, source: SOURCES[0]! }));
-    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", path, { ref: "@JMZunzu" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(SOURCES[0]);
@@ -455,7 +543,7 @@ describe("POST /v1/workspaces/:id/sources", () => {
 
   it("400 invalid_source with the parser message", async () => {
     const addSource = vi.fn(repo.addSource);
-    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", path, { ref: "not a ref" });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({
@@ -473,7 +561,7 @@ describe("POST /v1/workspaces/:id/sources", () => {
   for (const [label, body, raw] of bad) {
     it(`400 invalid_request on ${label}`, async () => {
       const addSource = vi.fn(repo.addSource);
-      const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), corsOrigin: "*" });
+      const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
       const res = await json(app, "POST", path, body, raw);
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toBe("invalid_request");
@@ -483,7 +571,7 @@ describe("POST /v1/workspaces/:id/sources", () => {
 
   it("404 workspace_not_found when the repo reports the workspace is gone", async () => {
     const addSource = vi.fn<WorkspaceRepository["addSource"]>(async () => null);
-    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, addSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "POST", path, { ref: "@JMZunzu" });
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual(NOT_FOUND);
@@ -495,7 +583,7 @@ describe("DELETE /v1/workspaces/:id/sources/:sourceId", () => {
 
   it("204 with an empty body", async () => {
     const removeSource = vi.fn(repo.removeSource);
-    const app = createApp({ auth: signedIn, repo: { ...repo, removeSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, removeSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "DELETE", `/v1/workspaces/${WS}/sources/${sid}`);
     expect(res.status).toBe(204);
     expect(await res.text()).toBe("");
@@ -504,7 +592,7 @@ describe("DELETE /v1/workspaces/:id/sources/:sourceId", () => {
 
   it("404 source_not_found when the source is unknown", async () => {
     const removeSource = vi.fn<WorkspaceRepository["removeSource"]>(async () => false);
-    const app = createApp({ auth: signedIn, repo: { ...repo, removeSource }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, removeSource }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
     const res = await json(app, "DELETE", `/v1/workspaces/${WS}/sources/${sid}`);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "source_not_found", message: "Source not found" });

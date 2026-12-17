@@ -19,7 +19,7 @@ const auth = betterAuthGateway(
   }),
 );
 const brain = createBrainClient({ baseUrl: config.brainUrl, token: config.brainToken });
-const app = createApp({ auth, repo, brain, corsOrigin: config.corsOrigin });
+const app = createApp({ auth, repo, brain, corsOrigin: config.corsOrigin, trustedOrigin: config.authBaseUrl });
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`gateway listening on :${info.port}`);

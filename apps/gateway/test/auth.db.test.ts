@@ -39,6 +39,14 @@ describe.skipIf(!url)("Better Auth on the real schema", () => {
     expect(await userCount()).toBe(0);
   });
 
+  it("refuses an invited user whose email is not verified and writes nothing", async () => {
+    await pool.query("insert into invites (email) values ($1)", [`ana${DOMAIN}`]);
+    const ctx = await auth.$context;
+    const created = await ctx.internalAdapter.createUser({ email: `ana${DOMAIN}`, name: "Ana", emailVerified: false }, GOOGLE);
+    expect(created).toBeNull();
+    expect(await userCount()).toBe(0);
+  });
+
   it("creates an invited user with a uuid id, and resolves it from a signed session cookie", async () => {
     await pool.query("insert into invites (email) values ($1)", [`ana${DOMAIN}`]);
     const ctx = await auth.$context;
@@ -82,5 +90,25 @@ describe.skipIf(!url)("Better Auth on the real schema", () => {
 
     expect((await start({ callbackURL: "https://evil.example.com/" })).status).toBe(403);
     expect((await start({ origin: "https://evil.example.com", cookie: "tubelore.session_token=x" })).status).toBe(403);
+  });
+
+  it("sets a Secure, SameSite=Lax state cookie behind a TLS-terminating proxy", async () => {
+    const secure = createBetterAuth({
+      pool,
+      baseUrl: "https://tubelore.example.com",
+      secret: SECRET,
+      googleClientId: "test-client",
+      googleClientSecret: "test-secret",
+    });
+    const res = await betterAuthGateway(secure).handler(
+      new Request("http://gateway:8080/v1/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://tubelore.example.com" },
+        body: JSON.stringify({ provider: "google", callbackURL: "/" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const cookies = res.headers.getSetCookie();
+    expect(cookies.some((c) => /^__Secure-tubelore\.state=.*Secure.*SameSite=Lax/i.test(c))).toBe(true);
   });
 });

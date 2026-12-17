@@ -22,13 +22,14 @@ export function normalizeEmail(email: string): string {
 
 /**
  * Better Auth `user.create.before` hook: sign-up is invite-only, so a user row is created
- * only for an email present in `invites`. Existing users sign in without this check.
+ * only for a verified email present in `invites`. Existing users sign in without this check.
  * It returns false rather than throwing: Better Auth then aborts the insert and the OAuth
  * callback redirects to errorCallbackURL with `?error=unable_to_create_user`, which the web
  * app shows as "no invite". A thrown APIError would reach the browser as raw JSON instead.
  */
 export function inviteGuard(isInvited: (email: string) => Promise<boolean>) {
-  return async <U extends { email: string }>(user: U): Promise<{ data: U } | false> => {
+  return async <U extends { email: string; emailVerified?: boolean }>(user: U): Promise<{ data: U } | false> => {
+    if (user.emailVerified !== true) return false;
     const email = normalizeEmail(user.email ?? "");
     if (!email || !(await isInvited(email))) return false;
     return { data: user };

@@ -14,8 +14,11 @@ export interface AppDeps {
   repo: WorkspaceRepository;
   brain: Pick<BrainClient, "answer">;
   corsOrigin: string;
+  /** The only browser origin allowed to send state-changing requests to the session-guarded routes. */
+  trustedOrigin: string;
 }
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_NAME_CHARS = 80;
 const notFound = { error: "workspace_not_found", message: "Workspace not found" };
 
@@ -29,7 +32,7 @@ function parseName(input: unknown): { ok: true; name: string } | { ok: false; me
   return { ok: true, name: trimmed };
 }
 
-export function createApp({ auth, repo, brain, corsOrigin }: AppDeps): Hono {
+export function createApp({ auth, repo, brain, corsOrigin, trustedOrigin }: AppDeps): Hono {
   const app = new Hono();
 
   app.use("*", cors({ origin: corsOrigin }));
@@ -38,6 +41,15 @@ export function createApp({ auth, repo, brain, corsOrigin }: AppDeps): Hono {
   app.on(["GET", "POST"], "/v1/auth/*", (c) => auth.handler(c.req.raw));
 
   const v1 = new Hono<AuthEnv>();
+  // CSRF defence for the cookie session: browsers always send Origin on cross-origin writes.
+  // Requests without one come from non-browser clients, which carry no ambient cookies.
+  v1.use("*", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (origin !== undefined && origin !== trustedOrigin && !SAFE_METHODS.has(c.req.method)) {
+      return c.json({ error: "forbidden_origin", message: "Origin not allowed" }, 403);
+    }
+    await next();
+  });
   v1.use("*", authenticate(auth));
 
   v1.get("/me", (c) => c.json(c.var.user));
