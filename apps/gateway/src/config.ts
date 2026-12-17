@@ -9,6 +9,10 @@ export interface Config {
   authSecret: string;
   googleClientId: string;
   googleClientSecret: string;
+  /** Free questions per user and UTC day on the owner's LLM key. */
+  dailyMessageLimit: number;
+  /** 64 hex chars (32 bytes); null disables bring-your-own-key. */
+  byokEncryptionKey: string | null;
 }
 
 const REQUIRED = [
@@ -19,6 +23,21 @@ const REQUIRED = [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
 ] as const;
+
+const MAX_INT32 = 2_147_483_647;
+
+function parseDailyLimit(raw: string | undefined): number {
+  if (raw === undefined || raw === "") return 20;
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_INT32) throw new Error("DAILY_MESSAGE_LIMIT must be a positive integer");
+  return n;
+}
+
+function parseByokKey(raw: string | undefined): string | null {
+  if (raw === undefined || raw === "") return null;
+  if (!/^[0-9a-fA-F]{64}$/.test(raw)) throw new Error("BYOK_ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes)");
+  return raw;
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing = REQUIRED.filter((k) => !env[k]);
@@ -34,5 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     authSecret: env.BETTER_AUTH_SECRET!,
     googleClientId: env.GOOGLE_CLIENT_ID!,
     googleClientSecret: env.GOOGLE_CLIENT_SECRET!,
+    dailyMessageLimit: parseDailyLimit(env.DAILY_MESSAGE_LIMIT),
+    byokEncryptionKey: parseByokKey(env.BYOK_ENCRYPTION_KEY),
   };
 }

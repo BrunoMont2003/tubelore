@@ -19,6 +19,8 @@ export interface SourceProgress {
   videos_pending: number;
   videos_failed: number;
   videos_no_captions: number;
+  /** Videos left out by the owner's video limit at the last sync. */
+  skipped_videos: number;
 }
 
 /** Every method is scoped to `ownerId`: workspaces the caller does not own behave as if they did not exist. */
@@ -45,7 +47,7 @@ export function createPgRepository(databaseUrl: string): WorkspaceRepository & {
 
   const progress = (db: postgres.Sql, where: postgres.PendingQuery<postgres.Row[]>) =>
     db<SourceProgress[]>`
-      select s.id, s.kind, s.youtube_ref, s.title, s.last_synced_at,
+      select s.id, s.kind, s.youtube_ref, s.title, s.last_synced_at, s.skipped_videos,
              count(v.id)::int as videos_total,
              count(v.id) filter (where v.state = 'indexed')::int as videos_indexed,
              count(v.id) filter (where v.state in ('pending', 'captions', 'cleaned'))::int as videos_pending,
