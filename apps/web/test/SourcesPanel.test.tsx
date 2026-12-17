@@ -15,6 +15,7 @@ function source(over: Partial<SourceProgress> = {}): SourceProgress {
     videos_pending: 2,
     videos_failed: 1,
     videos_no_captions: 1,
+    skipped_videos: 0,
     ...over,
   };
 }
@@ -65,5 +66,18 @@ describe("SourcesPanel", () => {
   it("says so when the workspace has no sources", () => {
     render(<SourcesPanel sources={[]} />);
     expect(screen.getByText("No sources in this workspace yet.")).toBeInTheDocument();
+  });
+
+  it("shows how many videos were skipped by the video limit", () => {
+    render(<SourcesPanel sources={[source({ skipped_videos: 12 })]} />);
+    expect(screen.getByText("12 videos skipped (video limit reached)")).toBeInTheDocument();
+  });
+
+  it("uses the singular for one skipped video and shows nothing for zero", () => {
+    const { unmount } = render(<SourcesPanel sources={[source({ skipped_videos: 1 })]} />);
+    expect(screen.getByText("1 video skipped (video limit reached)")).toBeInTheDocument();
+    unmount();
+    render(<SourcesPanel sources={[source({ skipped_videos: 0 })]} />);
+    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
   });
 });

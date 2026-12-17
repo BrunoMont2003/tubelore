@@ -25,6 +25,7 @@ function source(over: Record<string, unknown> = {}) {
     videos_pending: 0,
     videos_failed: 0,
     videos_no_captions: 0,
+    skipped_videos: 0,
     ...over,
   };
 }
