@@ -34,9 +34,8 @@ describe.skipIf(!url)("Better Auth on the real schema", () => {
 
   it("refuses to create a user without an invite and writes nothing", async () => {
     const ctx = await auth.$context;
-    await expect(
-      ctx.internalAdapter.createUser({ email: `eve${DOMAIN}`, name: "Eve", emailVerified: true }, GOOGLE),
-    ).rejects.toMatchObject({ status: "FORBIDDEN" });
+    const created = await ctx.internalAdapter.createUser({ email: `eve${DOMAIN}`, name: "Eve", emailVerified: true }, GOOGLE);
+    expect(created).toBeNull();
     expect(await userCount()).toBe(0);
   });
 

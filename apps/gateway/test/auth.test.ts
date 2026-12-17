@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { inviteGuard, NOT_INVITED_MESSAGE } from "../src/auth.js";
+import { inviteGuard } from "../src/auth.js";
 
 describe("inviteGuard", () => {
   it("lets an invited email create its user, unchanged", async () => {
@@ -15,17 +15,16 @@ describe("inviteGuard", () => {
     expect(isInvited).toHaveBeenCalledWith("ana@example.com");
   });
 
-  it("rejects an email without an invite", async () => {
+  // Returning false (not throwing) makes Better Auth's OAuth callback redirect to
+  // errorCallbackURL with ?error=unable_to_create_user; a thrown APIError would surface as raw JSON.
+  it("aborts the creation of an email without an invite", async () => {
     const guard = inviteGuard(async () => false);
-    await expect(guard({ email: "eve@example.com" })).rejects.toMatchObject({
-      status: "FORBIDDEN",
-      body: { message: NOT_INVITED_MESSAGE },
-    });
+    await expect(guard({ email: "eve@example.com" })).resolves.toBe(false);
   });
 
   it("rejects a user without an email", async () => {
     const isInvited = vi.fn(async () => true);
-    await expect(inviteGuard(isInvited)({ email: "" })).rejects.toMatchObject({ status: "FORBIDDEN" });
+    await expect(inviteGuard(isInvited)({ email: "" })).resolves.toBe(false);
     expect(isInvited).not.toHaveBeenCalled();
   });
 });
