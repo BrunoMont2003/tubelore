@@ -1,7 +1,11 @@
 """Brain service: hybrid retrieval + streamed, citation-verified answers.
 
-`POST /v1/answer` takes `{workspace_id, messages: [{role, content}], model?}` and requires
-`Authorization: Bearer <BRAIN_INTERNAL_TOKEN>` (401 otherwise). The response is
+`POST /v1/answer` takes `{workspace_id, messages: [{role, content}], model?, api_key?}` and
+requires `Authorization: Bearer <BRAIN_INTERNAL_TOKEN>` (401 otherwise). `api_key` is a user's own
+provider key (BYOK): when present it must be non-empty and `model` is required (422 otherwise),
+and the answer uses a client built with that key, never the owner's. A request `model` starting
+with `cli:` is rejected with 422 (CLI harnesses are only reachable via `LLM_MODEL` and evals).
+The response is
 `text/event-stream` with these events (JSON data):
 
 - `token`:    `{"text": str}` — answer text; verified citations appear inline as `[n]`.
@@ -10,18 +14,26 @@
               `start_s` comes from the matched caption segment, never from the LLM.
 - `done`:     `{"dropped_citations": int, "retrieved": int, "usage": object|null}` — last event.
 - `error`:    `{"message": str}` — generic message, no stack trace; ends the stream.
+
+`POST /v1/check-key` takes `{model, api_key}` (both required, `cli:` models rejected with 422),
+makes one minimal completion with that key and answers 200 `{"ok": true}` or 400
+`{"error": "invalid_key"|"invalid_model"|"provider_error", "message": str}`.
+
+The key never appears in a response or log line: exception text is redacted before use.
 """
 
 import asyncio
 import hmac
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import litellm
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, SecretStr
 from sse_starlette.sse import EventSourceResponse
 from starlette.responses import JSONResponse
 from starlette.routing import get_route_path
@@ -31,7 +43,7 @@ from tubelore_core.db import make_pool
 from tubelore_core.embeddings import check_embedding_model, make_embedder
 
 from tubelore_brain.answer import NO_ANSWER_TEXT, stream_answer
-from tubelore_brain.llm import LLMConfigError, make_llm_client
+from tubelore_brain.llm import LiteLLMClient, LLMClient, LLMConfigError, make_llm_client
 from tubelore_brain.retrieval import hybrid_search
 
 log = logging.getLogger("tubelore_brain")
@@ -108,14 +120,66 @@ class AnswerRequest(BaseModel):
     workspace_id: str
     messages: list[Message] = Field(min_length=1)
     model: str | None = None
+    api_key: SecretStr | None = None
+
+
+class CheckKeyRequest(BaseModel):
+    # Optional so that a missing field is rejected by the handler: pydantic's own 422 would echo
+    # the whole request body (including the key) as `input`.
+    model: str | None = None
+    api_key: SecretStr | None = None
+
+
+CHECK_KEY_MAX_TOKENS = 5
 
 
 def _sse(event: str, data: dict) -> dict[str, str]:
     return {"event": event, "data": json.dumps(data, ensure_ascii=False)}
 
 
-def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None = None) -> FastAPI:
-    """Dependencies are created at startup unless injected (tests)."""
+def _redact(text: str, key: str | None) -> str:
+    return text.replace(key, "***") if key else text
+
+
+def _reject_cli(model: str | None) -> None:
+    if model and model.strip().lower().startswith("cli:"):
+        raise HTTPException(422, "CLI models are not accepted in requests")
+
+
+def _clean_key(secret: SecretStr | None) -> str | None:
+    """Stripped key, `None` when absent; 422 when present but blank."""
+    if secret is None:
+        return None
+    key = secret.get_secret_value().strip()
+    if not key:
+        raise HTTPException(422, "api_key must not be empty")
+    return key
+
+
+def _check_key_failure(error: Exception, key: str) -> dict[str, str]:
+    if isinstance(error, litellm.AuthenticationError):
+        code, message = "invalid_key", "The provider rejected this API key."
+    elif isinstance(error, litellm.NotFoundError | litellm.BadRequestError):
+        code, message = "invalid_model", "The provider does not accept this model."
+    else:
+        code, message = "provider_error", "The provider could not be reached or failed; try again."
+    log.warning("check-key failed (%s): %s", code, _redact(f"{type(error).__name__}: {error}", key))
+    return {"error": code, "message": message}
+
+
+def create_app(
+    *,
+    pool=None,
+    embedder=None,
+    llm=None,
+    settings: Settings | None = None,
+    llm_factory: Callable[[str], LLMClient] | None = None,
+) -> FastAPI:
+    """Dependencies are created at startup unless injected (tests).
+
+    `llm_factory(api_key)` builds the client for a request-supplied (BYOK) key.
+    """
+    build_keyed_client = llm_factory or (lambda api_key: LiteLLMClient(api_key=api_key))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -151,6 +215,12 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
 
     app.add_middleware(BearerGuard)
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Drop `input`/`ctx`: they echo request values, which may be a key.
+        errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, status_code=422)
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -162,13 +232,19 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
     @app.post("/v1/answer")
     async def answer(body: AnswerRequest, request: Request) -> EventSourceResponse:
         state = request.app.state
-        model = body.model or state.settings.llm_model
+        _reject_cli(body.model)
+        user_key = _clean_key(body.api_key)
+        if user_key and not (body.model and body.model.strip()):
+            raise HTTPException(422, "model is required with api_key")
+        model = body.model.strip() if user_key else body.model or state.settings.llm_model
         last_user = next((m for m in reversed(body.messages) if m.role == "user"), None)
         if last_user is None:
             raise HTTPException(422, "messages must contain a user message")
         history = [m.model_dump() for m in body.messages]
         llm_client = state.llm
-        if body.model and not state.llm_injected:
+        if user_key:  # BYOK: never falls back to the owner's client or environment key
+            llm_client = build_keyed_client(user_key)
+        elif body.model and not state.llm_injected:
             try:  # a per-request model may belong to another provider than LLM_MODEL
                 llm_client = make_llm_client(state.settings, model)
             except LLMConfigError as e:
@@ -188,11 +264,33 @@ def create_app(*, pool=None, embedder=None, llm=None, settings: Settings | None 
                 )
                 async for event, data in answer:
                     yield _sse(event, data)
-            except Exception:
-                log.exception("answer failed")
+            except Exception as e:
+                if user_key:  # a traceback could carry the key; log the redacted text only
+                    log.error("answer failed: %s: %s", type(e).__name__, _redact(str(e), user_key))
+                else:
+                    log.exception("answer failed")
                 yield _sse("error", {"message": "Answer generation failed."})
 
         return EventSourceResponse(events())
+
+    @app.post("/v1/check-key")
+    async def check_key(body: CheckKeyRequest) -> JSONResponse:
+        model = (body.model or "").strip()
+        if not model:
+            raise HTTPException(422, "model is required")
+        _reject_cli(model)
+        key = _clean_key(body.api_key)
+        if not key:
+            raise HTTPException(422, "api_key is required")
+        try:
+            await build_keyed_client(key).complete(
+                model=model,
+                messages=[{"role": "user", "content": "Reply with: ok"}],
+                max_tokens=CHECK_KEY_MAX_TOKENS,
+            )
+        except Exception as e:
+            return JSONResponse(_check_key_failure(e, key), status_code=400)
+        return JSONResponse({"ok": True})
 
     return app
 
