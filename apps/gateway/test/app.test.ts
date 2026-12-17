@@ -1,14 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createBrainClient, type BrainClient } from "../src/brain/client.js";
-import type { WorkspaceRepository } from "../src/repository.js";
+import type { SourceProgress, WorkspaceRepository } from "../src/repository.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const enc = new TextEncoder();
 
+const SOURCES: SourceProgress[] = [
+  {
+    id: "33333333-3333-4333-8333-333333333333",
+    kind: "channel",
+    youtube_ref: "@JMZunzu",
+    title: "Jose Manuel Zunzunegui",
+    last_synced_at: "2026-12-13T16:00:00.000Z",
+    videos_total: 10,
+    videos_indexed: 6,
+    videos_pending: 2,
+    videos_failed: 1,
+    videos_no_captions: 1,
+  },
+];
+
 const repo: WorkspaceRepository = {
   listWorkspaces: async () => [{ id: WS, name: "Demo", videos_indexed: 3 }],
   workspaceExists: async (id) => id === WS,
+  listSources: async (id) => (id === WS ? SOURCES : []),
 };
 
 function neverBrain() {
@@ -47,6 +63,24 @@ describe("GET /v1/workspaces", () => {
     const app = createApp({ repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
     const res = await app.request("/v1/workspaces", { headers: { origin: "http://localhost:5173" } });
     expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+  });
+});
+
+describe("GET /v1/workspaces/:id/sources", () => {
+  it("lists each source with its ingest progress", async () => {
+    const app = createApp({ repo, brain: neverBrain(), corsOrigin: "*" });
+    const res = await app.request(`/v1/workspaces/${WS}/sources`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(SOURCES);
+  });
+
+  it("404 on unknown workspace without listing sources", async () => {
+    const listSources = vi.fn<WorkspaceRepository["listSources"]>(async () => SOURCES);
+    const app = createApp({ repo: { ...repo, listSources }, brain: neverBrain(), corsOrigin: "*" });
+    const res = await app.request("/v1/workspaces/22222222-2222-4222-8222-222222222222/sources");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
+    expect(listSources).not.toHaveBeenCalled();
   });
 });
 

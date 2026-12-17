@@ -24,6 +24,14 @@ export function createApp({ repo, brain, corsOrigin }: AppDeps): Hono {
 
   v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces()));
 
+  v1.get("/workspaces/:id/sources", async (c) => {
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(workspaceId))) {
+      return c.json({ error: "workspace_not_found", message: "Workspace not found" }, 404);
+    }
+    return c.json(await repo.listSources(workspaceId));
+  });
+
   v1.post("/workspaces/:id/messages", async (c) => {
     let raw: unknown;
     try {

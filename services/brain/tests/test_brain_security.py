@@ -100,14 +100,14 @@ def test_parser_overlength_unclosed_marker_is_discarded_not_emitted():
 async def test_stream_unclosed_marker_at_end_never_leaks_and_counts_dropped():
     events = await collect(['Hola [[1: "porque es la estrategia'])
     assert "[[" not in text_of(events)
-    assert text_of(events) == "Hola "
+    assert text_of(events) == "Hola"
     assert events[-1][1]["dropped_citations"] == 1
 
 
 async def test_stream_overlength_unclosed_marker_never_leaks_and_counts_dropped():
     events = await collect(['Hola [[1: "' + "a " * 400])
     assert all("[[" not in d["text"] for e, d in events if e == "token")
-    assert text_of(events) == "Hola "
+    assert text_of(events) == "Hola"
     assert events[-1][1]["dropped_citations"] == 1
 
 
@@ -195,13 +195,13 @@ async def test_stream_overlength_marker_split_across_deltas_never_leaks_tail():
     events = await collect(['Hola [[1: "' + "a " * 310, 'tail words"]] after'])
     out = text_of(events)
     assert "tail" not in out and "]]" not in out and "[[" not in out
-    assert out == "Hola  after"
+    assert out == "Hola after"
     assert events[-1][1]["dropped_citations"] == 1
 
 
 async def test_stream_skip_state_handles_closing_split_between_deltas():
     events = await collect(['Hola [[1: "' + "a " * 310, "tail]", "] after"])
-    assert text_of(events) == "Hola  after"
+    assert text_of(events) == "Hola after"
     assert events[-1][1]["dropped_citations"] == 1
 
 

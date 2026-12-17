@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from tubelore_brain.answer import LLMClient, stream_answer
+from tubelore_brain.answer import PROMPT_VERSION, LLMClient, stream_answer
 from tubelore_brain.retrieval import RetrievedChunk, hybrid_search
 
 from tubelore_evals.dataset import GoldenItem
@@ -253,5 +253,7 @@ def run_eval(
     }
     if answers:
         metrics["answers"] = summarize_answers([r["answer"] for r in rows])
-        config.update(llm_model=llm_model, judge_model=judge_model or llm_model)
+        config.update(
+            llm_model=llm_model, judge_model=judge_model or llm_model, prompt_version=PROMPT_VERSION
+        )
     return {"config": config, "metrics": metrics, "items": rows}

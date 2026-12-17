@@ -1,9 +1,15 @@
 import { parseSseStream } from "./sse";
-import type { AnswerEvent, Workspace } from "./types";
+import type { AnswerEvent, SourceProgress, Workspace } from "./types";
 
 export async function fetchWorkspaces(signal?: AbortSignal): Promise<Workspace[]> {
   const res = await fetch("/v1/workspaces", { signal });
   if (!res.ok) throw new Error(`Could not load workspaces (HTTP ${res.status})`);
+  return res.json();
+}
+
+export async function fetchSources(workspaceId: string, signal?: AbortSignal): Promise<SourceProgress[]> {
+  const res = await fetch(`/v1/workspaces/${encodeURIComponent(workspaceId)}/sources`, { signal });
+  if (!res.ok) throw new Error(`Could not load sources (HTTP ${res.status})`);
   return res.json();
 }
 

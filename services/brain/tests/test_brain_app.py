@@ -76,7 +76,16 @@ async def test_full_event_sequence(pool, embedder, seeded):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
-    assert [e for e, _ in events] == ["token", "citation", "token", "token", "token", "done"]
+    # trailing spaces are held back until the next piece, so "simple " splits into two tokens
+    assert [e for e, _ in events] == [
+        "token",
+        "citation",
+        "token",
+        "token",
+        "token",
+        "token",
+        "done",
+    ]
     assert "".join(d["text"] for e, d in events if e == "token") == "Porque es simple [1] y ya."
     citation = events[1][1]
     assert citation == {

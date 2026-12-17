@@ -4,6 +4,19 @@ export interface Workspace {
   videos_indexed: number;
 }
 
+export interface SourceProgress {
+  id: string;
+  kind: string;
+  youtube_ref: string;
+  title: string | null;
+  last_synced_at: string | null;
+  videos_total: number;
+  videos_indexed: number;
+  videos_pending: number;
+  videos_failed: number;
+  videos_no_captions: number;
+}
+
 export interface Citation {
   n: number;
   video_youtube_id: string;
