@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createBrainClient, type BrainClient } from "../src/brain/client.js";
+import type { AuthGateway, AuthUser } from "../src/auth.js";
 import type { SourceProgress, WorkspaceRepository } from "../src/repository.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -27,6 +28,17 @@ const repo: WorkspaceRepository = {
   listSources: async (id) => (id === WS ? SOURCES : []),
 };
 
+const USER: AuthUser = { id: "22222222-2222-4222-8222-222222222222", email: "ana@example.com", name: "Ana" };
+
+function fakeAuth(user: AuthUser | null): AuthGateway {
+  return {
+    handler: vi.fn(async (req: Request) => new Response(`auth:${new URL(req.url).pathname}`, { status: 200 })),
+    getUser: vi.fn(async () => user),
+  };
+}
+
+const signedIn = fakeAuth(USER);
+
 function neverBrain() {
   const answer = vi.fn<BrainClient["answer"]>(async () => {
     throw new Error("brain must not be called");
@@ -44,7 +56,7 @@ function post(app: ReturnType<typeof createApp>, id: string, body: unknown, raw 
 
 describe("GET /healthz", () => {
   it("returns ok", async () => {
-    const app = createApp({ repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
     const res = await app.request("/healthz");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "ok" });
@@ -53,14 +65,14 @@ describe("GET /healthz", () => {
 
 describe("GET /v1/workspaces", () => {
   it("lists workspaces", async () => {
-    const app = createApp({ repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
     const res = await app.request("/v1/workspaces");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([{ id: WS, name: "Demo", videos_indexed: 3 }]);
   });
 
   it("sends CORS headers for the configured origin", async () => {
-    const app = createApp({ repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "http://localhost:5173" });
     const res = await app.request("/v1/workspaces", { headers: { origin: "http://localhost:5173" } });
     expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
   });
@@ -68,7 +80,7 @@ describe("GET /v1/workspaces", () => {
 
 describe("GET /v1/workspaces/:id/sources", () => {
   it("lists each source with its ingest progress", async () => {
-    const app = createApp({ repo, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "*" });
     const res = await app.request(`/v1/workspaces/${WS}/sources`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(SOURCES);
@@ -76,7 +88,7 @@ describe("GET /v1/workspaces/:id/sources", () => {
 
   it("404 on unknown workspace without listing sources", async () => {
     const listSources = vi.fn<WorkspaceRepository["listSources"]>(async () => SOURCES);
-    const app = createApp({ repo: { ...repo, listSources }, brain: neverBrain(), corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo: { ...repo, listSources }, brain: neverBrain(), corsOrigin: "*" });
     const res = await app.request("/v1/workspaces/22222222-2222-4222-8222-222222222222/sources");
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
@@ -113,7 +125,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
   for (const [name, body, message] of cases) {
     it(`400 on ${name}`, async () => {
       const brain = neverBrain();
-      const app = createApp({ repo, brain, corsOrigin: "*" });
+      const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
       const res = await post(app, WS, body);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "invalid_request", message });
@@ -123,7 +135,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
 
   it("400 on malformed JSON", async () => {
     const brain = neverBrain();
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const res = await post(app, WS, "{nope", true);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "invalid_request", message: "body must be valid JSON" });
@@ -132,7 +144,7 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
 
   it("404 on unknown workspace", async () => {
     const brain = neverBrain();
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const res = await post(app, "22222222-2222-4222-8222-222222222222", {
       messages: [{ role: "user", content: "hi" }],
     });
@@ -163,7 +175,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
         return new Response(enc.encode(brainSse), { status: 200, headers: { "content-type": "text/event-stream" } });
       },
     });
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const messages = [{ role: "user", content: "what?" }];
     const res = await post(app, WS, { messages });
 
@@ -193,7 +205,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
       token: "t",
       fetch: async () => new Response("boom", { status: 500 }),
     });
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "brain_unavailable", message: "Brain service unavailable" });
@@ -209,7 +221,7 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
       },
     });
     const brain = createBrainClient({ baseUrl: "http://brain", token: "t", fetch: async () => new Response(body) });
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     const text = await res.text();
     expect(text).toContain('event: token\ndata: {"text":"a"}\n\n');
@@ -227,11 +239,91 @@ describe("POST /v1/workspaces/:id/messages proxy", () => {
         })();
       },
     };
-    const app = createApp({ repo, brain, corsOrigin: "*" });
+    const app = createApp({ auth: signedIn, repo, brain, corsOrigin: "*" });
     const res = await post(app, WS, { messages: [{ role: "user", content: "hi" }] });
     const reader = res.body!.getReader();
     await reader.read();
     await reader.cancel();
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+});
+
+describe("authentication", () => {
+  const routes: [string, string][] = [
+    ["GET", "/v1/workspaces"],
+    ["GET", `/v1/workspaces/${WS}/sources`],
+    ["POST", `/v1/workspaces/${WS}/messages`],
+  ];
+
+  for (const [method, path] of routes) {
+    it(`401 on ${method} ${path} without a session, touching neither repo nor brain`, async () => {
+      const brain = neverBrain();
+      const listWorkspaces = vi.fn(repo.listWorkspaces);
+      const listSources = vi.fn(repo.listSources);
+      const workspaceExists = vi.fn(repo.workspaceExists);
+      const app = createApp({
+        auth: fakeAuth(null),
+        repo: { listWorkspaces, listSources, workspaceExists },
+        brain,
+        corsOrigin: "*",
+      });
+      const res = await app.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: method === "POST" ? JSON.stringify({ messages: [{ role: "user", content: "hola" }] }) : undefined,
+      });
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "unauthorized", message: "Sign in required" });
+      expect(listWorkspaces).not.toHaveBeenCalled();
+      expect(listSources).not.toHaveBeenCalled();
+      expect(workspaceExists).not.toHaveBeenCalled();
+      expect(brain.answer).not.toHaveBeenCalled();
+    });
+  }
+
+  it("passes the request headers to the session lookup", async () => {
+    const auth = fakeAuth(USER);
+    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    await app.request("/v1/workspaces", { headers: { cookie: "tubelore.session_token=abc" } });
+    const headers = vi.mocked(auth.getUser).mock.calls[0]![0];
+    expect(headers.get("cookie")).toBe("tubelore.session_token=abc");
+  });
+
+  it("returns the signed-in user on GET /v1/me", async () => {
+    const app = createApp({ auth: signedIn, repo, brain: neverBrain(), corsOrigin: "*" });
+    const res = await app.request("/v1/me");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(USER);
+  });
+
+  it("401 on GET /v1/me without a session", async () => {
+    const app = createApp({ auth: fakeAuth(null), repo, brain: neverBrain(), corsOrigin: "*" });
+    const res = await app.request("/v1/me");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthorized", message: "Sign in required" });
+  });
+
+  it("hands /v1/auth/* to the auth handler without requiring a session", async () => {
+    const auth = fakeAuth(null);
+    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    for (const [method, path] of [
+      ["GET", "/v1/auth/get-session"],
+      ["POST", "/v1/auth/sign-in/social"],
+      ["GET", "/v1/auth/callback/google?code=x&state=y"],
+    ] as const) {
+      const res = await app.request(path, { method });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(`auth:${path.split("?")[0]}`);
+    }
+    expect(auth.handler).toHaveBeenCalledTimes(3);
+    expect(auth.getUser).not.toHaveBeenCalled();
+  });
+
+  it("keeps /healthz public", async () => {
+    const auth = fakeAuth(null);
+    const app = createApp({ auth, repo, brain: neverBrain(), corsOrigin: "*" });
+    const res = await app.request("/healthz");
+    expect(res.status).toBe(200);
+    expect(auth.getUser).not.toHaveBeenCalled();
   });
 });

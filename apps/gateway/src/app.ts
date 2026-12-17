@@ -2,25 +2,31 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { webAdapter } from "./adapters/web.js";
+import type { AuthGateway } from "./auth.js";
 import { BrainUnavailableError, type BrainClient } from "./brain/client.js";
-import { authenticate } from "./middleware/auth.js";
+import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
 import type { WorkspaceRepository } from "./repository.js";
 
 export interface AppDeps {
+  auth: AuthGateway;
   repo: WorkspaceRepository;
   brain: Pick<BrainClient, "answer">;
   corsOrigin: string;
 }
 
-export function createApp({ repo, brain, corsOrigin }: AppDeps): Hono {
+export function createApp({ auth, repo, brain, corsOrigin }: AppDeps): Hono {
   const app = new Hono();
 
   app.use("*", cors({ origin: corsOrigin }));
   app.get("/healthz", (c) => c.json({ status: "ok" }));
+  // Sign-in, callbacks and session endpoints; registered before the session guard below.
+  app.on(["GET", "POST"], "/v1/auth/*", (c) => auth.handler(c.req.raw));
 
-  const v1 = new Hono();
-  v1.use("*", authenticate);
+  const v1 = new Hono<AuthEnv>();
+  v1.use("*", authenticate(auth));
+
+  v1.get("/me", (c) => c.json(c.var.user));
 
   v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces()));
 
