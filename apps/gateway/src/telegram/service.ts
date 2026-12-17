@@ -11,11 +11,17 @@ import type { TelegramRepository } from "./repository.js";
 export interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
+  /** Calls `fn` every `ms` until the returned function is called. */
+  repeat(ms: number, fn: () => void): () => void;
 }
 
 export const realClock: Clock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  repeat: (ms, fn) => {
+    const id = setInterval(fn, ms);
+    return () => clearInterval(id);
+  },
 };
 
 export interface TelegramServiceDeps {
@@ -50,6 +56,8 @@ export const newLinkToken = () => randomBytes(32).toString("base64url");
 export const HISTORY_MESSAGES = 12;
 const MAX_QUESTION_CHARS = 4000;
 const MIN_EDIT_INTERVAL_MS = 1000;
+/** Telegram clears the typing indicator after ~5 s. */
+const TYPING_INTERVAL_MS = 4000;
 const SEEN_UPDATES = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -113,6 +121,8 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
   bot.use(async (ctx, next) => {
     const chat = ctx.chat;
     if (!chat || chat.type === "private") return next();
+    // Clear the client's spinner; nothing else happens for buttons outside private chats.
+    if (ctx.callbackQuery) await api.answerCallbackQuery(ctx.callbackQuery.id).catch(() => {});
     // Anything outside a private chat: say so once per chat and do nothing else.
     if (ctx.message && !notified.has(chat.id)) {
       if (notified.size >= SEEN_UPDATES) notified.clear();
@@ -168,6 +178,12 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
     await repo.setActiveWorkspace(link.userId, target.id);
     await api.answerCallbackQuery(ctx.callbackQuery.id);
     await reply(chatId, `Now answering from ${target.name}.`);
+  });
+
+  bot.on("message", async (ctx, next) => {
+    if (ctx.message.text !== undefined) return next();
+    const link = await repo.findLink(ctx.from.id);
+    await reply(ctx.chat.id, link ? "I can only answer text questions." : linkFirst);
   });
 
   bot.on("message:text", async (ctx) => {
@@ -231,7 +247,14 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
     let shown = "…";
     let lastEditAt = clock.now();
     const fail = async (text: string) => void (await safeEdit(chatId, messageId, text, false));
+    let stopTyping: (() => void) | null = clock.repeat(TYPING_INTERVAL_MS, () => void api.sendChatAction(chatId, "typing").catch(() => {}));
+    const endTyping = () => {
+      stopTyping?.();
+      stopTyping = null;
+    };
     try {
+      // Ownership first: a workspace the user lost must not get a conversation row.
+      if (!(await workspaces.workspaceExists(userId, workspaceId))) return await fail(failureText({ status: 404, body: { error: "workspace_not_found", message: "" } }));
       const conversationId = await repo.currentConversation(userId, workspaceId, String(chatId));
       const history = await repo.recentMessages(conversationId, HISTORY_MESSAGES);
       const result = await answers.answer(
@@ -248,6 +271,7 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
         if (event.type === "error") return await fail(SORRY);
         if (event.type === "citation") citations.push(event.citation);
         if (event.type !== "token") continue;
+        endTyping();
         text += event.text;
         if (clock.now() - lastEditAt < MIN_EDIT_INTERVAL_MS) continue;
         const preview = escapeHtml(splitText(text.trim())[0] ?? "");
@@ -274,6 +298,7 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
       log("answer error", err);
       await fail(SORRY);
     } finally {
+      endTyping();
       upstream.abort();
     }
   }

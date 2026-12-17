@@ -121,6 +121,36 @@ describe("unlinked chats", () => {
   });
 });
 
+describe("non-text messages in private chats", () => {
+  const sticker = (o: { fromId?: number } = {}) => {
+    const u = textUpdate("x", o);
+    const { text: _text, ...message } = u.message;
+    return { ...u, message: { ...message, sticker: { file_id: "f", file_unique_id: "u", type: "regular", width: 1, height: 1, is_animated: false, is_video: false } } };
+  };
+
+  it("unlinked: any non-text message gets the link-first reply", async () => {
+    const t = setup({ linked: false });
+    await t.run(sticker());
+    expect(t.sentTexts()).toEqual([LINK_FIRST]);
+    expect(t.brain.answer).not.toHaveBeenCalled();
+  });
+
+  it("linked: says it only answers text, no brain call, no quota", async () => {
+    const t = setup();
+    await t.run(sticker());
+    expect(t.sentTexts()).toEqual(["I can only answer text questions."]);
+    expect(t.brain.answer).not.toHaveBeenCalled();
+    expect(t.quota.usage.consumeMessage).not.toHaveBeenCalled();
+  });
+
+  it("groups keep the single private-chats notice", async () => {
+    const t = setup({ linked: false });
+    const u = sticker();
+    await t.run({ ...u, message: { ...u.message, chat: { id: -100, type: "group" } } });
+    expect(t.sentTexts()).toEqual(["I only work in private chats."]);
+  });
+});
+
 describe("/start <token> link flow", () => {
   const valid = (t: ReturnType<typeof setup>, raw = "tok-valid", expiresAt = new Date(NOW.getTime() + 60_000)) =>
     t.repo.tokens.set(sha256(raw), { userId: USER.id, email: USER.email, expiresAt });
@@ -261,6 +291,21 @@ describe("answering", () => {
     expect(t.api.edits()[0]?.messageId).toBe(t.api.sends()[0]?.messageId);
     expect(t.api.edits()[0]?.opts?.parseMode).toBe("HTML");
     expect(t.brain.answer.mock.calls[0]?.[0]).toMatchObject({ workspace_id: WS1, messages: [{ role: "user", content: "hi?" }] });
+  });
+
+  it("re-sends typing every 4 s until the first token, then stops", async () => {
+    const t = setup({ script: [{ advance: 9000 }, token("Hi"), { advance: 9000 }, done] });
+    await t.run(textUpdate("q"));
+    // one initial + at +4 s and +8 s while waiting; none after the first token
+    expect(t.api.calls.filter((c) => c.kind === "action")).toHaveLength(3);
+    expect(t.clock.active()).toBe(0);
+  });
+
+  it("stops typing when the answer fails", async () => {
+    const t = setup({ script: [{ advance: 5000 }, { throw: new Error("boom") }] });
+    await t.run(textUpdate("q"));
+    expect(t.api.calls.filter((c) => c.kind === "action")).toHaveLength(2);
+    expect(t.clock.active()).toBe(0);
   });
 
   it("edits at most once per second and skips unchanged text", async () => {
@@ -413,6 +458,14 @@ describe("failures", () => {
     expect(t.brain.answer).not.toHaveBeenCalled();
   });
 
+  it("checks ownership before touching conversations", async () => {
+    const t = setup({ workspaceId: FOREIGN_WS });
+    await t.run(textUpdate("q"));
+    expect(t.repo.currentConversation).not.toHaveBeenCalled();
+    expect(t.repo.conversations).toHaveLength(0);
+    expect(t.quota.usage.consumeMessage).not.toHaveBeenCalled();
+  });
+
   it("never logs or sends the bot token or webhook secret", async () => {
     const t = setup();
     t.brain.answer.mockRejectedValueOnce(new Error(`fetch failed for https://api.telegram.org/bot${BOT_TOKEN}/x ${SECRET}`));
@@ -480,6 +533,7 @@ describe("queue and filters", () => {
     await t.run(textUpdate("/help", { chatType: "supergroup", chatId: -100 }));
     await t.run(callbackUpdate(`ws:${WS2}`, { chatType: "group", chatId: -100 }));
     expect(t.sentTexts()).toEqual(["I only work in private chats."]);
+    expect(t.api.calls.filter((c) => c.kind === "callback")).toEqual([{ kind: "callback", id: expect.any(String), text: undefined }]);
     expect(t.api.sends()[0]?.chatId).toBe(-100);
     expect(t.brain.answer).not.toHaveBeenCalled();
     expect(t.repo.links.get(USER.id)?.workspaceId).toBe(WS1);

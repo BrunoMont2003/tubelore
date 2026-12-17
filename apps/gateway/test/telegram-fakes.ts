@@ -16,10 +16,32 @@ export type ApiCall =
 
 export class FakeClock implements Clock {
   t = 1_000_000;
+  private timers: { every: number; next: number; fn: () => void; stopped: boolean }[] = [];
   now = () => this.t;
-  sleep = async (ms: number) => {
-    this.t += ms;
+  /** Moves time forward, firing repeating timers at each due instant. */
+  advance = (ms: number) => {
+    const target = this.t + ms;
+    for (;;) {
+      const due = this.timers.filter((x) => !x.stopped && x.next <= target).sort((a, b) => a.next - b.next)[0];
+      if (!due) break;
+      this.t = due.next;
+      due.next += due.every;
+      due.fn();
+    }
+    this.t = target;
   };
+  sleep = async (ms: number) => {
+    this.advance(ms);
+  };
+  repeat = (ms: number, fn: () => void) => {
+    const timer = { every: ms, next: this.t + ms, fn, stopped: false };
+    this.timers.push(timer);
+    return () => {
+      timer.stopped = true;
+    };
+  };
+  /** Repeating timers that were started and not stopped. */
+  active = () => this.timers.filter((x) => !x.stopped).length;
 }
 
 export interface FakeApi extends TelegramApi {
@@ -156,7 +178,7 @@ export function scriptedBrain(clock: FakeClock, script: Step[]) {
     (async function* () {
       for (const step of script) {
         if ("type" in step) yield step;
-        else if ("advance" in step) clock.t += step.advance;
+        else if ("advance" in step) clock.advance(step.advance);
         else if ("wait" in step) await step.wait;
         else throw step.throw;
       }
