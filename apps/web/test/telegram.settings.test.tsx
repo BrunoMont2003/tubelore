@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { openInNewTab } from "../src/lib/navigate";
+import { openBlankTab } from "../src/lib/navigate";
 
-vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openInNewTab: vi.fn() }));
+vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openBlankTab: vi.fn() }));
+
+let tab: { location: { href: string }; close: ReturnType<typeof vi.fn> };
 
 type Handler = (body: any) => Response | Promise<Response>;
 
@@ -25,6 +27,8 @@ let calls: string[];
 
 beforeEach(() => {
   calls = [];
+  tab = { location: { href: "about:blank" }, close: vi.fn() };
+  vi.mocked(openBlankTab).mockReturnValue(tab as unknown as Window);
   routes = {
     "GET /v1/me": () => json(200, { id: "u1", email: "ann@example.com", name: "Ann" }),
     "GET /v1/workspaces": () => json(200, [{ id: "w1", name: "Main", videos_indexed: 3 }]),
@@ -75,7 +79,34 @@ describe("settings telegram section", () => {
     expect(within(dialog).queryByText(/The link expires/)).not.toBeInTheDocument();
     fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Telegram" }));
     expect(await within(dialog).findByText("The link expires in 10 minutes.")).toBeInTheDocument();
-    expect(openInNewTab).toHaveBeenCalledWith("https://t.me/tubelore_bot?start=tok");
+    expect(tab.location.href).toBe("https://t.me/tubelore_bot?start=tok");
+    expect(tab.close).not.toHaveBeenCalled();
+  });
+
+  it("opens the blank tab synchronously in the click, before the link request resolves", async () => {
+    let release!: () => void;
+    routes["POST /v1/me/telegram/link"] = () =>
+      new Promise((resolve) => {
+        release = () => resolve(json(201, { url: "https://t.me/tubelore_bot?start=tok", expires_at: "x" }));
+      });
+    render(<App />);
+    const dialog = await openSettings();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Telegram" }));
+    expect(openBlankTab).toHaveBeenCalledTimes(1);
+    expect(tab.location.href).toBe("about:blank");
+    await waitFor(() => expect(release).toBeDefined());
+    release();
+    await waitFor(() => expect(tab.location.href).toBe("https://t.me/tubelore_bot?start=tok"));
+  });
+
+  it("shows the url as a link when the browser blocks the tab", async () => {
+    vi.mocked(openBlankTab).mockReturnValue(null);
+    routes["POST /v1/me/telegram/link"] = () => json(201, { url: "https://t.me/tubelore_bot?start=tok", expires_at: "x" });
+    render(<App />);
+    const dialog = await openSettings();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Telegram" }));
+    const link = await within(dialog).findByRole("link", { name: "Open Telegram" });
+    expect(link).toHaveAttribute("href", "https://t.me/tubelore_bot?start=tok");
   });
 
   it("linked: shows username and workspace, no Connect button", async () => {
@@ -135,7 +166,8 @@ describe("settings telegram section", () => {
     const dialog = await openSettings();
     fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Telegram" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not create the link");
-    expect(openInNewTab).not.toHaveBeenCalled();
+    expect(tab.location.href).toBe("about:blank");
+    expect(tab.close).toHaveBeenCalledTimes(1);
     expect(within(dialog).getByRole("button", { name: "Connect Telegram" })).toBeEnabled();
   });
 

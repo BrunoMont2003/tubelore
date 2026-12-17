@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getTelegram, linkTelegram, TelegramUnavailableError, UnauthorizedError, unlinkTelegram } from "../lib/api";
-import { openInNewTab } from "../lib/navigate";
+import { openBlankTab } from "../lib/navigate";
 import type { TelegramStatus } from "../lib/types";
 
 const BUTTON = "rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50";
@@ -12,6 +12,7 @@ export function TelegramSection({ onExpired }: { onExpired: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [expiryNote, setExpiryNote] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
 
   /** Routes a failure: expired session and disabled Telegram get their own handling, anything else shows inline. */
   const fail = useCallback(
@@ -49,11 +50,16 @@ export function TelegramSection({ onExpired }: { onExpired: () => void }) {
   async function connect() {
     setBusy(true);
     setError(null);
+    setBlockedUrl(null);
+    // Opened before the request: popup blockers (Safari) reject window.open after an await.
+    const tab = openBlankTab();
     try {
       const { url } = await linkTelegram();
-      openInNewTab(url);
+      if (tab) tab.location.href = url;
+      else setBlockedUrl(url);
       setExpiryNote(true);
     } catch (e) {
+      tab?.close();
       fail(e);
     } finally {
       setBusy(false);
@@ -107,6 +113,14 @@ export function TelegramSection({ onExpired }: { onExpired: () => void }) {
               <button type="button" onClick={connect} disabled={busy} className={`${BUTTON} disabled:opacity-50`}>
                 Connect Telegram
               </button>
+              {blockedUrl && (
+                <p className="text-sm text-slate-600">
+                  Your browser blocked the new tab.{" "}
+                  <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">
+                    Open Telegram
+                  </a>
+                </p>
+              )}
               {expiryNote && <p className="text-sm text-slate-500">The link expires in 10 minutes.</p>}
             </div>
           )}

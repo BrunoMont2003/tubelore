@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import * as nav from "../src/lib/navigate";
 
-vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openInNewTab: vi.fn() }));
+vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openBlankTab: vi.fn() }));
 
 type Handler = (body: any) => Response | Promise<Response>;
 

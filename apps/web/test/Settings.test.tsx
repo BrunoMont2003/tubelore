@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 
-vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openInNewTab: vi.fn() }));
+vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openBlankTab: vi.fn() }));
 
 type Handler = (body: any) => Response | Promise<Response>;
 
