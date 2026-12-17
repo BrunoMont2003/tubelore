@@ -2,34 +2,104 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { webAdapter } from "./adapters/web.js";
+import type { AuthGateway } from "./auth.js";
 import { BrainUnavailableError, type BrainClient } from "./brain/client.js";
-import { authenticate } from "./middleware/auth.js";
+import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
 import type { WorkspaceRepository } from "./repository.js";
+import { parseRef } from "./youtube.js";
 
 export interface AppDeps {
+  auth: AuthGateway;
   repo: WorkspaceRepository;
   brain: Pick<BrainClient, "answer">;
   corsOrigin: string;
+  /** The only browser origin allowed to send state-changing requests to the session-guarded routes. */
+  trustedOrigin: string;
 }
 
-export function createApp({ repo, brain, corsOrigin }: AppDeps): Hono {
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const MAX_NAME_CHARS = 80;
+const notFound = { error: "workspace_not_found", message: "Workspace not found" };
+
+function parseName(input: unknown): { ok: true; name: string } | { ok: false; message: string } {
+  const name = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as { name?: unknown }).name : undefined;
+  if (typeof name !== "string") return { ok: false, message: "name must be a string" };
+  const trimmed = name.trim();
+  if (trimmed.length < 1 || trimmed.length > MAX_NAME_CHARS) {
+    return { ok: false, message: `name must be between 1 and ${MAX_NAME_CHARS} characters` };
+  }
+  return { ok: true, name: trimmed };
+}
+
+export function createApp({ auth, repo, brain, corsOrigin, trustedOrigin }: AppDeps): Hono {
   const app = new Hono();
 
   app.use("*", cors({ origin: corsOrigin }));
   app.get("/healthz", (c) => c.json({ status: "ok" }));
+  // Sign-in, callbacks and session endpoints; registered before the session guard below.
+  app.on(["GET", "POST"], "/v1/auth/*", (c) => auth.handler(c.req.raw));
 
-  const v1 = new Hono();
-  v1.use("*", authenticate);
+  const v1 = new Hono<AuthEnv>();
+  // CSRF defence for the cookie session: browsers always send Origin on cross-origin writes.
+  // Requests without one come from non-browser clients, which carry no ambient cookies.
+  v1.use("*", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (origin !== undefined && origin !== trustedOrigin && !SAFE_METHODS.has(c.req.method)) {
+      return c.json({ error: "forbidden_origin", message: "Origin not allowed" }, 403);
+    }
+    await next();
+  });
+  v1.use("*", authenticate(auth));
 
-  v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces()));
+  v1.get("/me", (c) => c.json(c.var.user));
+
+  v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces(c.var.user.id)));
+
+  v1.post("/workspaces", async (c) => {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request", message: "body must be valid JSON" }, 400);
+    }
+    const parsed = parseName(raw);
+    if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
+    return c.json(await repo.createWorkspace(c.var.user.id, parsed.name), 201);
+  });
 
   v1.get("/workspaces/:id/sources", async (c) => {
     const workspaceId = c.req.param("id");
-    if (!(await repo.workspaceExists(workspaceId))) {
-      return c.json({ error: "workspace_not_found", message: "Workspace not found" }, 404);
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    return c.json(await repo.listSources(c.var.user.id, workspaceId));
+  });
+
+  v1.post("/workspaces/:id/sources", async (c) => {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request", message: "body must be valid JSON" }, 400);
     }
-    return c.json(await repo.listSources(workspaceId));
+    const ref = typeof raw === "object" && raw !== null ? (raw as { ref?: unknown }).ref : undefined;
+    if (typeof ref !== "string") return c.json({ error: "invalid_request", message: "ref must be a string" }, 400);
+    const parsed = parseRef(ref);
+    if (!parsed.ok) return c.json({ error: "invalid_source", message: parsed.message }, 400);
+
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const added = await repo.addSource(c.var.user.id, workspaceId, parsed.source);
+    if (!added) return c.json(notFound, 404);
+    return c.json(added.source, added.created ? 201 : 200);
+  });
+
+  v1.delete("/workspaces/:id/sources/:sourceId", async (c) => {
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    if (!(await repo.removeSource(c.var.user.id, workspaceId, c.req.param("sourceId")))) {
+      return c.json({ error: "source_not_found", message: "Source not found" }, 404);
+    }
+    return c.body(null, 204);
   });
 
   v1.post("/workspaces/:id/messages", async (c) => {
@@ -43,9 +113,7 @@ export function createApp({ repo, brain, corsOrigin }: AppDeps): Hono {
     if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
 
     const workspaceId = c.req.param("id");
-    if (!(await repo.workspaceExists(workspaceId))) {
-      return c.json({ error: "workspace_not_found", message: "Workspace not found" }, 404);
-    }
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
 
     const upstream = new AbortController();
     let answer;

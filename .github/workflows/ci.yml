@@ -39,8 +39,31 @@ jobs:
 
   node:
     runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: tubelore
+          POSTGRES_PASSWORD: tubelore
+          POSTGRES_DB: tubelore_test
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U tubelore -d tubelore_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL_TEST: postgresql://tubelore:tubelore@localhost:54329/tubelore_test
     steps:
       - uses: actions/checkout@v4
+      - name: Install dbmate
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/dbmate \
+            https://github.com/amacneil/dbmate/releases/latest/download/dbmate-linux-amd64
+          sudo chmod +x /usr/local/bin/dbmate
+      - name: Migrate test DB
+        run: dbmate --no-dump-schema --migrations-dir infra/db/migrations up
+        env:
+          DATABASE_URL: postgres://tubelore:tubelore@localhost:54329/tubelore_test?sslmode=disable
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

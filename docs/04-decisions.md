@@ -24,7 +24,7 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 - **Why:** hybrid search (vector + keyword) in one SQL query, transactions across relational
   and vector data, free tiers available. Scales to millions of chunks with HNSW indexes.
 - **Rejected:** Pinecone/Qdrant/Weaviate (extra service, extra bill, sync problems).
-- **Host:** Supabase free tier (Postgres + pgvector + Auth). Risk: free projects pause after
+- **Host:** Supabase free tier (Postgres + pgvector + Auth). Superseded for production by a self-hosted Postgres on the VM (docs/06-deploy.md); auth moved to ADR-016. Risk: free projects pause after
   inactivity — the daily sync job keeps it active. Fallback: Neon.
 
 ## ADR-005: Postgres-backed job queue
@@ -123,3 +123,18 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 - **Notes:** 3-large's native 3,072 dims exceed pgvector's 2,000-dim HNSW limit for `vector`,
   so it was tested at 1,536. n=60 is small: treat differences as directional. Likely cause:
   embeddinggemma is retrieval-tuned with asymmetric query/document prompts.
+
+## ADR-016: Better Auth in the gateway, Google sign-in, invite-only
+
+- **Context:** ADR-004 planned Supabase Auth, but production runs its own Postgres on the
+  Oracle VM (docs/06-deploy.md). A Supabase project only for auth adds a second vendor whose
+  free tier pauses after inactivity, which would take sign-in down.
+- **Decision:** [Better Auth](https://www.better-auth.com) runs inside the Hono gateway at
+  `/v1/auth/*` (same origin as the API, so Caddy and Vite need no extra routes) and stores
+  users, sessions, accounts and verifications in our Postgres. Google is the only sign-in
+  method. Sign-up is invite-only: a `user.create.before` hook refuses any email missing from
+  `invites`. The brain still trusts only the gateway; ownership is enforced in the gateway
+  before any brain call.
+- **Rejected:** Supabase Auth (second vendor, pause risk); magic links (needs an email
+  provider and deliverability work); open sign-up with quotas (abuse risk before quotas
+  exist).

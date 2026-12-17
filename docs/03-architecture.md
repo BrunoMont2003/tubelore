@@ -136,7 +136,7 @@ query time through `source_videos`.
 
 ## Security notes
 
-- Gateway verifies Supabase JWTs via JWKS; brain trusts only the gateway (shared secret +
+- Gateway authenticates with Better Auth session cookies (ADR-016); brain trusts only the gateway (shared secret +
   private network).
 - Telegram webhook validates `X-Telegram-Bot-Api-Secret-Token`.
 - BYOK keys encrypted at rest (libsodium / AES-GCM with a key outside the DB).

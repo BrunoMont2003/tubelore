@@ -14,7 +14,13 @@ function details(s: SourceProgress): string[] {
   return out;
 }
 
-export function SourcesPanel({ sources }: { sources: SourceProgress[] }) {
+export function SourcesPanel({
+  sources,
+  onRemove,
+}: {
+  sources: SourceProgress[];
+  onRemove?: (source: SourceProgress) => void;
+}) {
   if (sources.length === 0) return <p className="text-sm text-slate-500">No sources in this workspace yet.</p>;
 
   return (
@@ -27,8 +33,18 @@ export function SourcesPanel({ sources }: { sources: SourceProgress[] }) {
           <li key={s.id} className="text-sm">
             <div className="flex justify-between gap-4">
               <span className="truncate font-medium">{name}</span>
-              <span className="shrink-0 text-slate-600">
+              <span className="flex shrink-0 items-center gap-2 text-slate-600">
                 {s.videos_indexed} / {s.videos_total} indexed
+                {onRemove && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${name}`}
+                    onClick={() => onRemove(s)}
+                    className="rounded border border-slate-300 px-1.5 text-xs text-red-700 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                )}
               </span>
             </div>
             <div

@@ -1,9 +1,14 @@
-import type { MiddlewareHandler } from "hono";
+import { createMiddleware } from "hono/factory";
+import type { AuthGateway, AuthUser } from "../auth.js";
 
-/**
- * Seam for end-user authentication. Phase 1 is single-user, so every request passes;
- * Phase 2 replaces this with JWT verification without touching the routes.
- */
-export const authenticate: MiddlewareHandler = async (_c, next) => {
-  await next();
-};
+export type AuthEnv = { Variables: { user: AuthUser } };
+
+/** Rejects requests without a session; downstream handlers read the user from `c.var.user`. */
+export function authenticate(auth: AuthGateway) {
+  return createMiddleware<AuthEnv>(async (c, next) => {
+    const user = await auth.getUser(c.req.raw.headers);
+    if (!user) return c.json({ error: "unauthorized", message: "Sign in required" }, 401);
+    c.set("user", user);
+    await next();
+  });
+}

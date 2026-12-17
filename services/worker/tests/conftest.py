@@ -4,7 +4,7 @@ import psycopg
 import pytest
 from tubelore_core.db import connect
 
-TABLES = "jobs, chunks, source_videos, videos, sources, workspaces"
+TABLES = "jobs, chunks, source_videos, videos, sources, workspaces, users, invites"
 
 
 def pytest_configure(config):

@@ -1,0 +1,121 @@
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPgRepository } from "../src/repository.js";
+
+// Runs against a migrated Postgres (CI node job, or `make migrate` locally); skipped otherwise.
+const url = process.env.DATABASE_URL_TEST;
+const DOMAIN = "@repo-db-test.example.com";
+const one = <T>(rows: T[]): T => rows[0]!;
+const MISSING = "99999999-9999-4999-8999-999999999999";
+
+describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
+  const sql = postgres(url!, { max: 2 });
+  const repo = createPgRepository(url!);
+  let a = "";
+  let b = "";
+  let unowned = "";
+
+  const jobsFor = (sourceId: string) =>
+    sql<{ state: string; payload: unknown }[]>`
+      select state, payload from jobs where kind = 'sync_source' and payload ->> 'source_id' = ${sourceId}`;
+
+  async function cleanup() {
+    const users = await sql<{ id: string }[]>`select id from users where email like ${"%" + DOMAIN}`;
+    const ids = users.map((u) => u.id);
+    const sources = await sql<{ id: string }[]>`
+      select s.id from sources s join workspaces w on w.id = s.workspace_id
+      where w.owner_id = any(${ids}::uuid[]) or w.name like 'repo-db-test %'`;
+    for (const s of sources) await sql`delete from jobs where payload ->> 'source_id' = ${s.id}`;
+    await sql`delete from workspaces where owner_id = any(${ids}::uuid[]) or name like 'repo-db-test %'`;
+    await sql`delete from users where email like ${"%" + DOMAIN}`;
+  }
+
+  beforeAll(async () => {
+    await cleanup();
+    a = one(await sql<{ id: string }[]>`
+      insert into users (email, name) values (${"a" + DOMAIN}, 'A') returning id`).id;
+    b = one(await sql<{ id: string }[]>`
+      insert into users (email, name) values (${"b" + DOMAIN}, 'B') returning id`).id;
+    unowned = one(await sql<{ id: string }[]>`
+      insert into workspaces (name) values ('repo-db-test unowned') returning id`).id;
+  });
+  afterAll(async () => {
+    await cleanup();
+    await repo.close();
+    await sql.end();
+  });
+
+  it("createWorkspace sets the owner and returns the summary", async () => {
+    const ws = await repo.createWorkspace(a, "repo-db-test mine");
+    expect(ws).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: "repo-db-test mine", videos_indexed: 0 });
+    const [row] = await sql`select owner_id from workspaces where id = ${ws.id}`;
+    expect(row!.owner_id).toBe(a);
+  });
+
+  it("lists only the caller's workspaces", async () => {
+    const wsB = await repo.createWorkspace(b, "repo-db-test theirs");
+    const mineA = (await repo.listWorkspaces(a)).map((w) => w.name);
+    const mineB = (await repo.listWorkspaces(b)).map((w) => w.id);
+    expect(mineA).toEqual(["repo-db-test mine"]);
+    expect(mineB).toEqual([wsB.id]);
+  });
+
+  it("hides unowned, foreign, unknown and non-uuid workspaces", async () => {
+    const wsA = one(await repo.listWorkspaces(a)).id;
+    expect(await repo.workspaceExists(a, wsA)).toBe(true);
+    expect(await repo.workspaceExists(b, wsA)).toBe(false);
+    expect(await repo.workspaceExists(a, unowned)).toBe(false);
+    expect(await repo.workspaceExists(a, MISSING)).toBe(false);
+    expect(await repo.workspaceExists(a, "nope")).toBe(false);
+    expect(await repo.listSources(b, wsA)).toEqual([]);
+    expect(await repo.addSource(b, wsA, { kind: "video", ref: "kIMoP25meEo" })).toBeNull();
+    expect(await repo.addSource(a, unowned, { kind: "video", ref: "kIMoP25meEo" })).toBeNull();
+    expect(await repo.addSource(a, "nope", { kind: "video", ref: "kIMoP25meEo" })).toBeNull();
+    const rows = await sql`select 1 from sources where workspace_id in (${wsA}, ${unowned})`;
+    expect(rows).toHaveLength(0);
+  });
+
+  it("addSource inserts the row and exactly one queued sync_source job", async () => {
+    const wsA = one(await repo.listWorkspaces(a)).id;
+    const res = await repo.addSource(a, wsA, { kind: "channel", ref: "@RepoDbTest" });
+    expect(res?.created).toBe(true);
+    expect(res?.source).toMatchObject({
+      kind: "channel",
+      youtube_ref: "@RepoDbTest",
+      title: null,
+      last_synced_at: null,
+      videos_total: 0,
+      videos_indexed: 0,
+      videos_pending: 0,
+      videos_failed: 0,
+      videos_no_captions: 0,
+    });
+    const jobs = await jobsFor(res!.source.id);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toEqual({ state: "queued", payload: { source_id: res!.source.id } });
+    expect((await repo.listSources(a, wsA)).map((s) => s.id)).toEqual([res!.source.id]);
+  });
+
+  it("adding the same source again creates no second job and reports created=false", async () => {
+    const wsA = one(await repo.listWorkspaces(a)).id;
+    const again = await repo.addSource(a, wsA, { kind: "channel", ref: "@RepoDbTest" });
+    expect(again?.created).toBe(false);
+    expect(await jobsFor(again!.source.id)).toHaveLength(1);
+    expect(await repo.listSources(a, wsA)).toHaveLength(1);
+  });
+
+  it("removeSource deletes only within the owner's workspace", async () => {
+    const wsA = one(await repo.listWorkspaces(a)).id;
+    const wsB = one(await repo.listWorkspaces(b)).id;
+    const [src] = await repo.listSources(a, wsA);
+    expect(await repo.removeSource(b, wsA, src!.id)).toBe(false);
+    expect(await repo.removeSource(a, wsB, src!.id)).toBe(false);
+    expect(await repo.removeSource(a, wsA, "nope")).toBe(false);
+    expect(await repo.removeSource(a, wsA, MISSING)).toBe(false);
+    expect(await repo.listSources(a, wsA)).toHaveLength(1);
+
+    expect(await repo.removeSource(a, wsA, src!.id)).toBe(true);
+    expect(await repo.listSources(a, wsA)).toEqual([]);
+    expect(await repo.removeSource(a, wsA, src!.id)).toBe(false);
+  });
+});

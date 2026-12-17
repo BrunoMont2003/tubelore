@@ -1,5 +1,5 @@
 # Cloudflare Tunnel ingress for `infra/compose.prod.yml --profile tunnel`. The tunnel identity
-# comes from CLOUDFLARE_TUNNEL_TOKEN; every hostname routed to the tunnel reaches Caddy, which
-# still enforces basic auth. Cloudflare terminates TLS, so Caddy serves plain HTTP (`:80`).
+# comes from CLOUDFLARE_TUNNEL_TOKEN; every hostname routed to the tunnel reaches Caddy; sign-in is handled by
+# the gateway (Better Auth, ADR-016). Cloudflare terminates TLS, so Caddy serves plain HTTP (`:80`).
 ingress:
   - service: http://web:80
