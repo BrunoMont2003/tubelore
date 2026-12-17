@@ -60,6 +60,9 @@ Sign-up is invite-only: Google login creates an account only for an invited emai
 the VM (the `worker` service shares the database; emails are trimmed and lowercased):
 
 ```bash
+# With the pull deployer (see "Continuous deployment"), run the image that is deployed; without
+# these two variables compose falls back to a `tubelore/*:local` image it builds on the VM.
+export TUBELORE_IMAGES=ghcr.io/<owner>/tubelore TUBELORE_TAG=sha-$(git rev-parse HEAD)
 COMPOSE="docker compose -f infra/compose.prod.yml --env-file .env"
 $COMPOSE run --rm worker tubelore-worker invite add friend@example.com
 $COMPOSE run --rm worker tubelore-worker invite list
