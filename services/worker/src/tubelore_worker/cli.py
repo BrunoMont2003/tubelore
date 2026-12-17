@@ -20,7 +20,11 @@ from tubelore_worker.youtube import SourceRef, YtDlpCaptionFetcher, YtDlpLister,
 app = typer.Typer(help="Tubelore ingestion worker.", no_args_is_help=True)
 workspace_app = typer.Typer(help="Manage workspaces.", no_args_is_help=True)
 source_app = typer.Typer(help="Manage workspace sources.", no_args_is_help=True)
+invite_app = typer.Typer(
+    help="Manage the sign-up allowlist (only invited emails can sign in).", no_args_is_help=True
+)
 app.add_typer(workspace_app, name="workspace")
+app.add_typer(invite_app, name="invite")
 app.add_typer(source_app, name="source")
 
 
@@ -58,11 +62,67 @@ def main(
     ctx.obj = database_url or get_settings().database_url
 
 
+def _email(raw: str) -> str:
+    try:
+        return pipeline.normalize_email(raw)
+    except ValueError as e:
+        raise _fail(str(e), 2) from e
+
+
 @workspace_app.command("create")
-def workspace_create(ctx: typer.Context, name: str) -> None:
+def workspace_create(
+    ctx: typer.Context,
+    name: str,
+    owner: str = typer.Option(
+        None, "--owner", help="Email of the owner (must have signed in once)."
+    ),
+) -> None:
     """Create a workspace and print its id."""
+    owner_email = _email(owner) if owner is not None else None
     with connect(ctx.obj) as conn:
-        typer.echo(pipeline.create_workspace(conn, name))
+        try:
+            owner_id = pipeline.user_id_for_email(conn, owner_email) if owner_email else None
+        except LookupError as e:
+            raise _fail(str(e)) from e
+        typer.echo(pipeline.create_workspace(conn, name, owner_id))
+
+
+@workspace_app.command("assign")
+def workspace_assign(ctx: typer.Context, workspace_id: str, email: str) -> None:
+    """Make the user with EMAIL the owner of a workspace (the user must have signed in once)."""
+    address = _email(email)
+    with connect(ctx.obj) as conn:
+        try:
+            pipeline.assign_workspace(conn, workspace_id, address)
+        except LookupError as e:
+            raise _fail(str(e)) from e
+    typer.echo(f"assigned {workspace_id} to {address}")
+
+
+@invite_app.command("add")
+def invite_add(ctx: typer.Context, email: str) -> None:
+    """Allow EMAIL to sign in (trimmed and lowercased; adding twice is harmless)."""
+    address = _email(email)
+    with connect(ctx.obj) as conn:
+        pipeline.add_invite(conn, address)
+    typer.echo(f"invited {address}")
+
+
+@invite_app.command("remove")
+def invite_remove(ctx: typer.Context, email: str) -> None:
+    """Remove EMAIL from the allowlist. An existing user is not deleted and keeps access."""
+    address = _email(email)
+    with connect(ctx.obj) as conn:
+        removed = pipeline.remove_invite(conn, address)
+    typer.echo(f"removed invite {address}" if removed else f"no invite for {address}")
+
+
+@invite_app.command("list")
+def invite_list(ctx: typer.Context) -> None:
+    """List invited emails, one per line."""
+    with connect(ctx.obj) as conn:
+        for email in pipeline.list_invites(conn):
+            typer.echo(email)
 
 
 @workspace_app.command("list")

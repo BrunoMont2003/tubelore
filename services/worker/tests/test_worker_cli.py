@@ -123,3 +123,129 @@ def test_reindex_reembeds_every_chunk_and_records_model(invoke, conn):
     assert max(abs(a - b) for a, b in zip(got, expected, strict=True)) < 1e-5
     meta = conn.execute("select value from app_meta where key = 'embedding_model'").fetchone()
     assert meta == (get_settings().embedding_model,)
+
+
+def _user(conn, email, name="Ana"):
+    return str(
+        conn.execute(
+            "insert into users (name, email) values (%s, %s) returning id", (name, email)
+        ).fetchone()[0]
+    )
+
+
+def _owner(conn, wid):
+    owner = conn.execute("select owner_id from workspaces where id = %s", (wid,)).fetchone()[0]
+    return str(owner) if owner else None
+
+
+def test_invite_add_normalizes_and_is_idempotent(invoke, conn):
+    first = invoke("invite", "add", "  Ana@Example.COM ")
+    assert first.exit_code == 0
+    assert first.stdout == "invited ana@example.com\n"
+    again = invoke("invite", "add", "ana@example.com")
+    assert again.exit_code == 0
+    assert again.stdout == "invited ana@example.com\n"
+    assert conn.execute("select email from invites").fetchall() == [("ana@example.com",)]
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "no-at-sign"])
+@pytest.mark.parametrize("command", ["add", "remove"])
+def test_invite_rejects_invalid_email(invoke, conn, command, bad):
+    invoke("invite", "add", "keep@example.com")
+    res = invoke("invite", command, bad)
+    assert res.exit_code == 2
+    assert res.stdout == ""
+    assert res.stderr == "error: invalid email: expected an address like name@example.com\n"
+    assert conn.execute("select email from invites").fetchall() == [("keep@example.com",)]
+
+
+def test_invite_list_sorted(invoke):
+    assert invoke("invite", "list").stdout == ""
+    invoke("invite", "add", "b@example.com")
+    invoke("invite", "add", "a@example.com")
+    listed = invoke("invite", "list")
+    assert listed.exit_code == 0
+    assert listed.stdout == "a@example.com\nb@example.com\n"
+
+
+def test_invite_remove_keeps_existing_user(invoke, conn):
+    invoke("invite", "add", "ana@example.com")
+    uid = _user(conn, "ana@example.com")
+    res = invoke("invite", "remove", " ANA@example.com")
+    assert res.exit_code == 0
+    assert res.stdout == "removed invite ana@example.com\n"
+    assert conn.execute("select count(*) from invites").fetchone()[0] == 0
+    assert str(conn.execute("select id from users").fetchone()[0]) == uid
+    missing = invoke("invite", "remove", "ana@example.com")
+    assert missing.exit_code == 0
+    assert missing.stdout == "no invite for ana@example.com\n"
+
+
+def test_invite_remove_help_says_users_stay():
+    res = runner.invoke(cli.app, ["invite", "remove", "--help"])
+    assert res.exit_code == 0
+    assert "existing" in res.stdout and "not delete" in " ".join(res.stdout.split())
+
+
+def test_workspace_assign_sets_owner(invoke, conn):
+    wid = invoke("workspace", "create", "Main").stdout.strip()
+    uid = _user(conn, "ana@example.com")
+    res = invoke("workspace", "assign", wid, " Ana@Example.com")
+    assert res.exit_code == 0
+    assert res.stdout == f"assigned {wid} to ana@example.com\n"
+    assert _owner(conn, wid) == uid
+
+
+def test_workspace_assign_unknown_user_changes_nothing(invoke, conn):
+    wid = invoke("workspace", "create", "Main").stdout.strip()
+    res = invoke("workspace", "assign", wid, "ghost@example.com")
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert res.stderr == (
+        "error: no user with email ghost@example.com: they must sign in once first\n"
+    )
+    assert _owner(conn, wid) is None
+
+
+@pytest.mark.parametrize("wid", ["00000000-0000-0000-0000-000000000000", "not-a-uuid"])
+def test_workspace_assign_unknown_workspace(invoke, conn, wid):
+    _user(conn, "ana@example.com")
+    res = invoke("workspace", "assign", wid, "ana@example.com")
+    assert res.exit_code == 1
+    assert res.stderr == f"error: workspace not found: {wid}\n"
+    assert conn.execute("select count(*) from workspaces").fetchone()[0] == 0
+
+
+def test_workspace_assign_invalid_email(invoke, conn):
+    wid = invoke("workspace", "create", "Main").stdout.strip()
+    res = invoke("workspace", "assign", wid, "nope")
+    assert res.exit_code == 2
+    assert res.stderr == "error: invalid email: expected an address like name@example.com\n"
+    assert _owner(conn, wid) is None
+
+
+def test_workspace_create_with_owner(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    res = invoke("workspace", "create", "Mine", "--owner", "ANA@example.com")
+    assert res.exit_code == 0
+    wid = res.stdout.strip()
+    assert re.fullmatch(UUID, wid)
+    assert _owner(conn, wid) == uid
+
+
+def test_workspace_create_owner_unknown_creates_nothing(invoke, conn):
+    res = invoke("workspace", "create", "Mine", "--owner", "ghost@example.com")
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert "must sign in once first" in res.stderr
+    assert conn.execute("select count(*) from workspaces").fetchone()[0] == 0
+    bad = invoke("workspace", "create", "Mine", "--owner", "nope")
+    assert bad.exit_code == 2
+    assert conn.execute("select count(*) from workspaces").fetchone()[0] == 0
+
+
+def test_help_lists_invite_and_assign():
+    top = runner.invoke(cli.app, ["--help"])
+    assert "invite" in top.stdout
+    ws = runner.invoke(cli.app, ["workspace", "--help"])
+    assert "assign" in ws.stdout

@@ -3,6 +3,7 @@
 import logging
 import random
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,9 +69,52 @@ class Deps:
             self.sleep(cfg.request_delay_s * self.uniform(1 - j, 1 + j))
 
 
-def create_workspace(conn: psycopg.Connection, name: str) -> str:
-    row = conn.execute("insert into workspaces (name) values (%s) returning id", (name,))
+def create_workspace(conn: psycopg.Connection, name: str, owner_id: str | None = None) -> str:
+    row = conn.execute(
+        "insert into workspaces (name, owner_id) values (%s, %s) returning id", (name, owner_id)
+    )
     return str(row.fetchone()[0])
+
+
+def normalize_email(raw: str) -> str:
+    """Trim + lowercase, the form stored in `invites` and `users`."""
+    email = raw.strip().lower()
+    if not email or "@" not in email:
+        raise ValueError("invalid email: expected an address like name@example.com")
+    return email
+
+
+def add_invite(conn: psycopg.Connection, email: str) -> None:
+    conn.execute("insert into invites (email) values (%s) on conflict do nothing", (email,))
+
+
+def remove_invite(conn: psycopg.Connection, email: str) -> bool:
+    return conn.execute("delete from invites where email = %s", (email,)).rowcount > 0
+
+
+def list_invites(conn: psycopg.Connection) -> list[str]:
+    return [r[0] for r in conn.execute("select email from invites order by email")]
+
+
+def user_id_for_email(conn: psycopg.Connection, email: str) -> str:
+    row = conn.execute("select id from users where email = %s", (email,)).fetchone()
+    if not row:
+        raise LookupError(f"no user with email {email}: they must sign in once first")
+    return str(row[0])
+
+
+def assign_workspace(conn: psycopg.Connection, workspace_id: str, email: str) -> None:
+    """Make the user with `email` the workspace owner."""
+    user_id = user_id_for_email(conn, email)
+    try:
+        uuid.UUID(workspace_id)
+    except ValueError:
+        raise LookupError(f"workspace not found: {workspace_id}") from None
+    updated = conn.execute(
+        "update workspaces set owner_id = %s where id = %s", (user_id, workspace_id)
+    ).rowcount
+    if not updated:
+        raise LookupError(f"workspace not found: {workspace_id}")
 
 
 def _enqueue_unique(conn: psycopg.Connection, kind: str, key: str, value: str, payload: dict):

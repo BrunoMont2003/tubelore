@@ -1,6 +1,6 @@
 # Self-hosted deployment: `docker compose -f infra/compose.prod.yml --env-file .env up -d --build`
 # See docs/06-deploy.md. Only Caddy publishes ports; db, brain and gateway stay on the
-# internal network.
+# internal network. Sign-in is handled by the gateway (Google + invites), not by Caddy.
 name: tubelore-prod
 
 x-python: &python
@@ -76,6 +76,11 @@ services:
       BRAIN_URL: http://brain:8001
       BRAIN_INTERNAL_TOKEN: ${BRAIN_INTERNAL_TOKEN:?set BRAIN_INTERNAL_TOKEN}
       CORS_ORIGIN: ${TUBELORE_ORIGIN:-http://localhost}
+      # Better Auth builds the Google redirect URI from this: <origin>/v1/auth/callback/google.
+      BETTER_AUTH_URL: ${TUBELORE_ORIGIN:-http://localhost}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET}
     depends_on:
       brain:
         condition: service_healthy
@@ -89,8 +94,6 @@ services:
       target: web
     environment:
       TUBELORE_SITE: ${TUBELORE_SITE:-:80}
-      TUBELORE_USER: ${TUBELORE_USER:?set TUBELORE_USER}
-      TUBELORE_PASSWORD_HASH: ${TUBELORE_PASSWORD_HASH:?set TUBELORE_PASSWORD_HASH}
     # Behind the tunnel, bind these to loopback (e.g. TUBELORE_HTTP_PORT=127.0.0.1:8080).
     ports:
       - "${TUBELORE_HTTP_PORT:-80}:80"
