@@ -15,11 +15,11 @@ Branch: `feat/phase-2-auth-workspaces` (slice 1) · Runners: `uv run pytest` (Py
 
 | ID | Specs | Task | Route | Status | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | S2, S3 | Better Auth in the gateway (Google OAuth, Postgres tables), invite allowlist, `authenticate` middleware resolves the user; ADR-016 | parent inline | pending | |
-| T2 | S4 | Workspace ownership (`workspaces.owner_id`), owner-scoped queries, existing workspace assigned to the owner | parent inline | pending | |
-| T3 | S4 | API: create workspace, add/remove source (row + worker job) | parent inline | pending | |
-| T4 | S4 | Web: sign-in screen, session, create workspace, add source | parent inline | pending | |
-| T5 | S4 | Infra + docs: drop Caddy basic auth, auth env vars, invite command, deploy steps (Google OAuth client is a user step) | parent inline | pending | |
+| T1 | S2, S3 | Better Auth in the gateway (Google OAuth, Postgres tables), invite allowlist, `authenticate` middleware resolves the user; ADR-016 | parent inline | done | 895a05f |
+| T2 | S4 | Workspace ownership (`workspaces.owner_id`), owner-scoped queries, existing workspace assigned to the owner | writer A | done | 45e9c8c |
+| T3 | S4 | API: create workspace, add/remove source (row + worker job) | writer A | done | 45e9c8c |
+| T4 | S4 | Web: sign-in screen, session, create workspace, add source | writer B | done | b656d21 |
+| T5 | S4 | Infra + docs: drop Caddy basic auth, auth env vars, invite command, deploy steps (Google OAuth client is a user step) | writer C | done | (T5 commit) |
 | T6 | S1 | Slice 2: quotas + BYOK | — | later | |
 | T7 | S1 | Slice 3: Telegram adapter (deep-link linking, workspace switch, streamed replies) | — | later | |
 | T8 | S1 | Slice 4: auto-sync of new uploads | — | later | |
@@ -41,3 +41,6 @@ Branch: `feat/phase-2-auth-workspaces` (slice 1) · Runners: `uv run pytest` (Py
   - `DELETE /v1/workspaces/:id/sources/:sourceId` → 204; unknown or other workspace's source → 404 `source_not_found`. Videos/chunks stay (indexed once globally).
   - Web: `/v1/me` 401 → sign-in screen with "Continue with Google" (POST `/v1/auth/sign-in/social` `{provider:"google", callbackURL:"/", errorCallbackURL:"/?auth_error=1"}` then navigate to returned `url`); not-invited error shown; sign-out = POST `/v1/auth/sign-out`; any later 401 returns to sign-in; create workspace; add source by URL/handle; remove source.
   - Ops (worker CLI): `invite add|remove|list <email>`, `workspace assign <WORKSPACE_ID> <EMAIL>`, `workspace create NAME [--owner EMAIL]`.
+- **L6 (2026-12-17):** T1 committed 895a05f (602 authored lines, one slice past ~400; split at publish time if needed). Python suite 390 passed with the new migrations. Writers A (T2+T3), B (T4), C (T5) launched in parallel with disjoint surfaces.
+- **L7 (2026-12-17):** Writer A (mxs271zm-2-77x5) T2+T3: RED 26 route + 6 DB failures → GREEN 107 gateway tests (with DB); parent re-ran: 107 passed, typecheck clean; commit 45e9c8c. Choices: body 400s before ownership 404 (as messages route); `addSource` re-checks ownership `for share` inside the transaction; created flag via `xmax = 0`. Writer B (mxs271zo-3-iv46) T4: RED 8 api + App suite → GREEN 40 web tests; parent re-ran typecheck/test/build: 40 passed; commit b656d21. Finding while checking B's assumption: Better Auth rethrows an APIError from a `user.create.before` hook in the OAuth callback (link-account.mjs:349) → uninvited user would see raw 403 JSON. Fix f18fb2b (RED 3 → GREEN): `inviteGuard` returns false → callback redirects to `/?auth_error=1&error=unable_to_create_user`, which the web maps to the no-invite notice. Writer C (mxs271zp-4-f7sc) T5: RED 18 CLI tests → GREEN; infra tests written after the edit (RED not observed); 164 passed incl. Caddy container tests; `.env.example` absent (not created). Parent fixed stale basic-auth comment in infra/cloudflared.yml.
+- **L8 (2026-12-17):** Full Python suite 414 passed, ruff clean (job-2).

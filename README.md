@@ -6,7 +6,7 @@
 
 ## Status
 
-Phase 1 — core RAG is live at https://tubelore.coplea.com (single owner, basic auth), deployed
+Phase 1 — core RAG is live at https://tubelore.coplea.com (Google sign-in, invite-only), deployed
 automatically from `main` ([deploy docs](docs/06-deploy.md)). Next: Phase 2 — multi-tenant +
 Telegram ([roadmap](docs/05-roadmap.md)).
 
@@ -38,6 +38,17 @@ LLM provider key:
 | `SUPADATA_API_KEY` | — | required when `TRANSCRIPT_PROVIDER=supadata` |
 | `BRAIN_URL` | `http://localhost:8001` | used by the gateway |
 | `BRAIN_INTERNAL_TOKEN` | `change-me` | shared secret gateway → brain |
+| `BETTER_AUTH_SECRET` | — | required by the gateway; signs session cookies (`openssl rand -hex 32`) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | required by the gateway; Google OAuth client, see [Google sign-in](docs/06-deploy.md#google-sign-in) |
+| `BETTER_AUTH_URL` | `CORS_ORIGIN` | public URL of the app; the Google redirect URI is `<url>/v1/auth/callback/google` |
+
+Sign-in is Google only and invite-only. Invite your email, sign in once in the web app, then
+take ownership of an existing workspace (or create one with `--owner`):
+
+```bash
+uv run tubelore-worker invite add you@example.com
+uv run tubelore-worker workspace assign <WORKSPACE_ID> you@example.com
+```
 
 `LLM_MODEL` examples:
 
@@ -97,7 +108,7 @@ Why the default embedding model is a free local one: [ADR-015](docs/04-decisions
 | [03 — Architecture](docs/03-architecture.md) | How is it built and how do the pieces talk? |
 | [04 — Decisions](docs/04-decisions.md) | Why each technology was chosen (ADR log). |
 | [05 — Roadmap](docs/05-roadmap.md) | Phases, exit criteria and running cost. |
-| [06 — Deploy](docs/06-deploy.md) | How to self-host it on one VM with HTTPS and a password. |
+| [06 — Deploy](docs/06-deploy.md) | How to self-host it on one VM with HTTPS and Google sign-in. |
 
 ## License
 

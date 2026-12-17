@@ -21,8 +21,9 @@ ENV = {
     **os.environ,
     "POSTGRES_PASSWORD": "x",
     "BRAIN_INTERNAL_TOKEN": "x",
-    "TUBELORE_USER": "x",
-    "TUBELORE_PASSWORD_HASH": "x",
+    "BETTER_AUTH_SECRET": "x",
+    "GOOGLE_CLIENT_ID": "x",
+    "GOOGLE_CLIENT_SECRET": "x",
 }
 for name in ("TUBELORE_HTTP_PORT", "TUBELORE_HTTPS_PORT", "CLOUDFLARE_TUNNEL_TOKEN"):
     ENV.pop(name, None)
@@ -44,7 +45,7 @@ def _daemon_available() -> bool:
 needs_compose = pytest.mark.skipif(not _compose_available(), reason="docker compose not installed")
 
 
-def config(*args: str, env: dict[str, str] = ENV) -> dict:
+def config(*args: str, env: dict[str, str] = ENV, resolve: bool = False) -> dict:
     out = subprocess.run(
         [
             DOCKER,
@@ -53,7 +54,7 @@ def config(*args: str, env: dict[str, str] = ENV) -> dict:
             str(INFRA / "compose.prod.yml"),
             *args,
             "config",
-            "--no-env-resolution",
+            *([] if resolve else ["--no-env-resolution"]),
             "--format",
             "json",
         ],
@@ -118,6 +119,45 @@ def test_images_default_to_local_and_keep_build():
         assert "build" in services[name]
 
 
+@needs_compose
+def test_gateway_gets_auth_env_and_web_has_no_basic_auth_env():
+    services = config(resolve=True, env={**ENV, "TUBELORE_ORIGIN": "https://t.example.com"})
+    gateway = services["gateway"]["environment"]
+    assert gateway["BETTER_AUTH_URL"] == "https://t.example.com"
+    assert gateway["CORS_ORIGIN"] == "https://t.example.com"
+    assert gateway["BETTER_AUTH_SECRET"] == "x"
+    assert gateway["GOOGLE_CLIENT_ID"] == "x"
+    assert gateway["GOOGLE_CLIENT_SECRET"] == "x"
+    assert not {"TUBELORE_USER", "TUBELORE_PASSWORD_HASH"} & set(services["web"]["environment"])
+
+
+@needs_compose
+@pytest.mark.parametrize("name", ["BETTER_AUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"])
+def test_auth_env_is_required(name):
+    env = {k: v for k, v in ENV.items() if k != name}
+    out = subprocess.run(
+        [DOCKER, "compose", "-f", str(INFRA / "compose.prod.yml"), "config", "--format", "json"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode != 0
+    assert f"set {name}" in out.stderr
+
+
+@needs_compose
+def test_basic_auth_vars_are_not_required():
+    env = {k: v for k, v in ENV.items() if k not in ("TUBELORE_USER", "TUBELORE_PASSWORD_HASH")}
+    assert "web" in config(env=env)
+
+
+def test_caddyfile_has_no_basic_auth():
+    text = (INFRA / "Caddyfile").read_text()
+    assert "basic_auth" not in text
+    assert "TUBELORE_USER" not in text and "TUBELORE_PASSWORD_HASH" not in text
+    assert "flush_interval -1" in text
+
+
 @pytest.mark.skipif(shutil.which("cloudflared") is None, reason="cloudflared not installed")
 @pytest.mark.parametrize(
     "url", ["https://tubelore.example.com/v1/workspaces", "https://other.example/x"]
@@ -163,8 +203,6 @@ def caddy_url():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     name = f"tubelore-caddy-test-{os.getpid()}"
-    # Hash of the password "secret"; the tests never authenticate, they only check the gate.
-    password_hash = "$2a$14$TTohGX/JyjUHEJbLIAlwVea9IUgaH6g4ka8vdg3S2RtGKF7VkjB2W"
     subprocess.run(
         [
             DOCKER,
@@ -177,10 +215,6 @@ def caddy_url():
             f"127.0.0.1:{port}:80",
             "-e",
             "TUBELORE_SITE=:80",
-            "-e",
-            "TUBELORE_USER=owner",
-            "-e",
-            f"TUBELORE_PASSWORD_HASH={password_hash}",
             "-v",
             f"{INFRA / 'Caddyfile'}:/etc/caddy/Caddyfile:ro",
             "caddy:2",
@@ -202,7 +236,7 @@ def caddy_url():
 
 
 @pytest.mark.parametrize("path", ["/", "/v1/workspaces"])
-def test_plain_http_visitor_is_redirected_before_auth(caddy_url, path):
+def test_plain_http_visitor_is_redirected(caddy_url, path):
     status, headers = _get(
         caddy_url + path, {"Host": "tubelore.example.com", "Cf-Visitor": '{"scheme":"http"}'}
     )
@@ -211,17 +245,21 @@ def test_plain_http_visitor_is_redirected_before_auth(caddy_url, path):
     assert "WWW-Authenticate" not in headers
 
 
-def test_https_visitor_gets_auth_challenge_and_hsts(caddy_url):
+def test_https_visitor_gets_hsts_and_no_basic_auth_challenge(caddy_url):
+    # No gateway runs in this container: the proxy answers 502, never Caddy's 401 challenge.
     status, headers = _get(
         caddy_url + "/v1/workspaces",
         {"Host": "tubelore.example.com", "Cf-Visitor": '{"scheme":"https"}'},
     )
-    assert status == 401
-    assert headers["WWW-Authenticate"].startswith("Basic")
+    assert status != 401
+    assert "WWW-Authenticate" not in headers
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
 
 
-def test_direct_local_request_still_requires_auth(caddy_url):
+def test_direct_local_request_is_not_challenged(caddy_url):
+    # The web root is served without credentials (the SPA shows its own sign-in screen). The
+    # container has no /srv/web, so Caddy answers 404 for the missing index, not 401.
     status, headers = _get(caddy_url + "/", {})
-    assert status == 401
+    assert status != 401
+    assert "WWW-Authenticate" not in headers
     assert "Strict-Transport-Security" not in headers

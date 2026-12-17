@@ -1,10 +1,11 @@
 # 06 — Deploy (self-hosted)
 
 One VM, one command. Caddy is the only public entry point: it serves the web app, proxies the
-API, gets a TLS certificate automatically, and puts everything behind a password.
+API, gets a TLS certificate automatically, and forwards sign-in to the gateway: users log in
+with Google and only invited emails get an account.
 
 ```text
-internet -> Caddy (:443, basic auth) -> gateway (Node) -> brain (Python) -> Postgres + pgvector
+internet -> Caddy (:443) -> gateway (Node, Google sign-in) -> brain (Python) -> Postgres + pgvector
                                                         worker (optional) -> Postgres
 ```
 
@@ -28,15 +29,57 @@ in the [README](../README.md#local-setup), the deployment needs:
 | `BRAIN_INTERNAL_TOKEN` | output of `openssl rand -hex 32` | gateway -> brain secret; the brain refuses to serve without it |
 | `TUBELORE_SITE` | `tubelore.example.com` | domain for automatic HTTPS (`:80` = plain HTTP, local only) |
 | `TUBELORE_ORIGIN` | `https://tubelore.example.com` | allowed browser origin |
-| `TUBELORE_USER` | `bruno` | login user |
-| `TUBELORE_PASSWORD_HASH` | see below | bcrypt hash of the login password |
+| `BETTER_AUTH_SECRET` | output of `openssl rand -hex 32` | signs session cookies; the gateway refuses to start without it |
+| `GOOGLE_CLIENT_ID` | `123-abc.apps.googleusercontent.com` | Google OAuth client, see [Google sign-in](#google-sign-in) |
+| `GOOGLE_CLIENT_SECRET` | from the Google console | Google OAuth client secret |
 
-Generate the password hash and keep it **single-quoted** in `.env` (it contains `$`):
+The gateway derives its public URL (`BETTER_AUTH_URL`) from `TUBELORE_ORIGIN`, so the Google
+redirect URI is `<TUBELORE_ORIGIN>/v1/auth/callback/google`.
+
+## Google sign-in
+
+Creating the OAuth client is a manual step in Google Cloud Console:
+
+1. Create (or pick) a project, then **APIs & Services -> OAuth consent screen** and set it up
+   (External; add yourself under test users while it is in testing mode).
+2. **Credentials -> Create credentials -> OAuth client ID -> Web application**.
+3. Under **Authorized redirect URIs** add:
+   - `https://<domain>/v1/auth/callback/google` (production)
+   - `http://localhost:5173/v1/auth/callback/google` (local development)
+4. Copy the client ID and secret into `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, and set
+   `BETTER_AUTH_SECRET` to the output of `openssl rand -hex 32`.
+
+Locally put the same three variables in the repo-root `.env`.
+
+## Invite users
+
+Sign-up is invite-only: Google login creates an account only for an invited email. Invite from
+the VM (the `worker` service shares the database; emails are trimmed and lowercased):
 
 ```bash
-docker run --rm caddy:2 caddy hash-password --plaintext 'your-password'
-# .env:  TUBELORE_PASSWORD_HASH='$2a$14$...'
+COMPOSE="docker compose -f infra/compose.prod.yml --env-file .env"
+$COMPOSE run --rm worker tubelore-worker invite add friend@example.com
+$COMPOSE run --rm worker tubelore-worker invite list
+$COMPOSE run --rm worker tubelore-worker invite remove friend@example.com
 ```
+
+Removing an invite does not delete a user who already signed in. They keep their account and
+workspaces.
+
+## Give your existing workspace an owner
+
+Workspaces created before sign-in existed have no owner and are invisible in the web app. Invite
+yourself, sign in once from the browser (this creates your user), then assign them:
+
+```bash
+$COMPOSE run --rm worker tubelore-worker invite add you@example.com
+# sign in at https://<domain> with that Google account, then:
+$COMPOSE run --rm worker tubelore-worker workspace list
+$COMPOSE run --rm worker tubelore-worker workspace assign <WORKSPACE_ID> you@example.com
+```
+
+`workspace assign` fails if the email has not signed in yet. New workspaces can also be created
+for a user with `workspace create "Name" --owner you@example.com`.
 
 ## Run
 
@@ -63,8 +106,8 @@ different zone, or has a default config for another tunnel, the record lands in 
 (for example `tubelore.example.com.other-zone.com`). In that case skip `route dns` and add the
 record in the dashboard instead: a proxied `CNAME tubelore -> <TUNNEL_ID>.cfargotunnel.com`.
 
-Caddy redirects visitors who arrive over plain HTTP to HTTPS before asking for the password
-(it reads Cloudflare's `Cf-Visitor` header) and sends HSTS on HTTPS, so the zone-wide
+Caddy redirects visitors who arrive over plain HTTP to HTTPS before the session cookie is
+sent (it reads Cloudflare's `Cf-Visitor` header) and sends HSTS on HTTPS, so the zone-wide
 "Always Use HTTPS" setting is optional.
 
 On the Cloudflare free plan, Universal SSL covers one level of subdomains: use
@@ -88,9 +131,11 @@ embedding model (~1.2 GB) into the `models` volume, so it takes a minute; later 
 
 ## Index channels
 
+Signed-in users create workspaces and add channels, playlists and videos from the web app; each
+source queues a sync job for the worker. The CLI does the same:
+
 ```bash
-COMPOSE="docker compose -f infra/compose.prod.yml --env-file .env"
-$COMPOSE run --rm worker tubelore-worker workspace create "My channels"
+$COMPOSE run --rm worker tubelore-worker workspace create "My channels" --owner you@example.com
 $COMPOSE run --rm worker tubelore-worker source add <WORKSPACE_ID> @SomeChannel
 $COMPOSE --profile worker up -d worker          # keeps ingesting and syncing in the background
 $COMPOSE run --rm worker tubelore-worker status <WORKSPACE_ID>
