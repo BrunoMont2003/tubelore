@@ -283,11 +283,15 @@ def create_app(
         if not key:
             raise HTTPException(422, "api_key is required")
         try:
-            await build_keyed_client(key).complete(
+            # Same call shape as answers (`stream`, no temperature): `complete` sends temperature=0,
+            # which LiteLLM refuses for reasoning models (OpenAI, Anthropic, some Gemini) before any
+            # request is made, so valid keys would be reported as invalid models.
+            async for _ in build_keyed_client(key).stream(
                 model=model,
                 messages=[{"role": "user", "content": "Reply with: ok"}],
                 max_tokens=CHECK_KEY_MAX_TOKENS,
-            )
+            ):
+                pass
         except Exception as e:
             return JSONResponse(_check_key_failure(e, key), status_code=400)
         return JSONResponse({"ok": True})
