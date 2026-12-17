@@ -41,9 +41,9 @@ Branch: `feat/phase-1-core-rag` (merged; leftovers on `chore/phase-1-leftovers`)
 | T13 | S12 | Compose image/tag variables + CI job publishing arm64 images to GHCR on main | writer (parallel) | done | fea5f84 |
 | T14 | S12 | VM pull deployer script + systemd units + tests + deploy docs (CI publishing and deployer) | writer (parallel) | done | 4e3d5f6 |
 | T15 | S13 | Housekeeping: README status line; delete merged remote branch `docs/phase-1-delivery` | parent inline | done (remote branch was already auto-deleted by GitHub; stale ref pruned) | 257687e |
-| T16 | S8, S13 | Re-run @JMZunzu answers eval with judge v1 (prompt v0 baseline); fill README | parent | done | %%C%% |
+| T16 | S8, S13 | Re-run @JMZunzu answers eval with judge v1 (prompt v0 baseline); fill README | parent | done | a41bf5b |
 | T17 | S11, S13 | Ingest progress per source in the web UI (gateway `GET /v1/workspaces/:id/sources` + web Sources panel + tests) | parent inline | done | cb13ec4 |
-| T18 | S4, S13 | Answer prompt fix (language leaks, " ." after dropped citation, unsupported additions); evals before/after | parent inline | done (@JMZunzu measured; Tom v2 run moved to Phase 2) | 4c7ce3e, 3fcbc90, %%C%% |
+| T18 | S4, S13 | Answer prompt fix (language leaks, " ." after dropped citation, unsupported additions); evals before/after | parent inline | done (@JMZunzu measured; Tom v2 run moved to Phase 2) | 4c7ce3e, 3fcbc90, a41bf5b |
 | T19 | S1, S13 | Ingest remaining videos locally, then migrate data to the prod VM | parent | done (prod restored 2026-12-17 01:50 UTC) | data only |
 
 ## Log
