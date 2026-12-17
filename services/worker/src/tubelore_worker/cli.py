@@ -23,7 +23,9 @@ source_app = typer.Typer(help="Manage workspace sources.", no_args_is_help=True)
 invite_app = typer.Typer(
     help="Manage the sign-up allowlist (only invited emails can sign in).", no_args_is_help=True
 )
+quota_app = typer.Typer(help="Show and set per-user limits.", no_args_is_help=True)
 app.add_typer(workspace_app, name="workspace")
+app.add_typer(quota_app, name="quota")
 app.add_typer(invite_app, name="invite")
 app.add_typer(source_app, name="source")
 
@@ -123,6 +125,60 @@ def invite_list(ctx: typer.Context) -> None:
     with connect(ctx.obj) as conn:
         for email in pipeline.list_invites(conn):
             typer.echo(email)
+
+
+def _limit_text(value: int) -> str:
+    return "unlimited" if value == pipeline.UNLIMITED else str(value)
+
+
+@quota_app.command("show")
+def quota_show(ctx: typer.Context, email: str) -> None:
+    """Show EMAIL's questions used today (UTC) / daily limit and videos used / video limit."""
+    address = _email(email)
+    with connect(ctx.obj) as conn:
+        try:
+            (asked, daily), (videos, max_videos) = pipeline.quota_report(conn, address)
+        except LookupError as e:
+            raise _fail(str(e)) from e
+    typer.echo(f"questions today\t{asked} / {_limit_text(daily)}")
+    typer.echo(f"videos\t{videos} / {_limit_text(max_videos)}")
+
+
+@quota_app.command("set")
+def quota_set(
+    ctx: typer.Context,
+    email: str,
+    messages: str = typer.Option(
+        None,
+        "--messages",
+        help="Questions per day: a number, or 'default' to use DAILY_MESSAGE_LIMIT (20).",
+    ),
+    videos: str = typer.Option(
+        None,
+        "--videos",
+        help=(
+            "Videos the user may request: a number, 'default' to use MAX_VIDEOS_PER_USER (300), "
+            "or 'unlimited' (stores 2147483647). Videos already indexed for anyone are free."
+        ),
+    ),
+) -> None:
+    """Set EMAIL's limits; an option you leave out keeps its current value."""
+    address = _email(email)
+    try:
+        new_messages = (pipeline.parse_messages_limit(messages),) if messages is not None else None
+        new_videos = (pipeline.parse_videos_limit(videos),) if videos is not None else None
+    except ValueError as e:
+        raise _fail(str(e), 2) from e
+    if new_messages is None and new_videos is None:
+        raise _fail("nothing to set: pass --messages and/or --videos", 2)
+    with connect(ctx.obj) as conn:
+        try:
+            daily, max_videos = pipeline.set_quota(conn, address, new_messages, new_videos)
+        except LookupError as e:
+            raise _fail(str(e)) from e
+    daily_text = "default" if daily is None else _limit_text(daily)
+    videos_text = "default" if max_videos is None else _limit_text(max_videos)
+    typer.echo(f"{address}\tquestions/day {daily_text}\tvideos {videos_text}")
 
 
 @workspace_app.command("list")

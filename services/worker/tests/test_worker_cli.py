@@ -249,3 +249,142 @@ def test_help_lists_invite_and_assign():
     assert "invite" in top.stdout
     ws = runner.invoke(cli.app, ["workspace", "--help"])
     assert "assign" in ws.stdout
+
+
+# --- quota (S7, S8) ---
+
+
+def _limits(conn):
+    return conn.execute(
+        "select user_id::text, daily_messages, max_videos from user_limits order by 1"
+    ).fetchall()
+
+
+def _usage(conn, uid, messages, day=None):
+    conn.execute(
+        "insert into daily_usage (user_id, day, messages) "
+        "values (%s, coalesce(%s::date, (now() at time zone 'utc')::date), %s)",
+        (uid, day, messages),
+    )
+
+
+def test_quota_show_defaults(invoke, conn, monkeypatch):
+    monkeypatch.delenv("MAX_VIDEOS_PER_USER", raising=False)
+    monkeypatch.delenv("DAILY_MESSAGE_LIMIT", raising=False)
+    _user(conn, "ana@example.com")
+    res = invoke("quota", "show", " Ana@Example.com ")
+    assert res.exit_code == 0
+    assert res.stdout == "questions today\t0 / 20\nvideos\t0 / 300\n"
+
+
+def test_quota_show_uses_usage_limits_and_ignores_other_days(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    _usage(conn, uid, 7)
+    _usage(conn, uid, 19, day="2020-01-01")
+    conn.execute(
+        "insert into user_limits (user_id, daily_messages, max_videos) values (%s, 50, 10)", (uid,)
+    )
+    for i in range(3):
+        conn.execute(
+            "insert into videos (youtube_id, requested_by) values (%s, %s)", (f"vid{i:08d}", uid)
+        )
+    conn.execute("insert into videos (youtube_id) values ('vidshared001')")
+    res = invoke("quota", "show", "ana@example.com")
+    assert res.exit_code == 0
+    assert res.stdout == "questions today\t7 / 50\nvideos\t3 / 10\n"
+
+
+def test_quota_show_unlimited_videos(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    conn.execute("insert into user_limits (user_id, max_videos) values (%s, 2147483647)", (uid,))
+    assert invoke("quota", "show", "ana@example.com").stdout == (
+        "questions today\t0 / 20\nvideos\t0 / unlimited\n"
+    )
+
+
+@pytest.mark.parametrize("args", [("show",), ("set", "--messages", "5")])
+def test_quota_unknown_user_exits_1_and_changes_nothing(invoke, conn, args):
+    res = invoke("quota", args[0], "ghost@example.com", *args[1:])
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert (
+        res.stderr == "error: no user with email ghost@example.com: they must sign in once first\n"
+    )
+    assert _limits(conn) == []
+
+
+def test_quota_set_stores_values(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    res = invoke("quota", "set", "ana@example.com", "--messages", "50", "--videos", "10")
+    assert res.exit_code == 0
+    assert res.stdout == "ana@example.com\tquestions/day 50\tvideos 10\n"
+    assert _limits(conn) == [(uid, 50, 10)]
+
+
+def test_quota_set_unlimited_and_default(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    res = invoke("quota", "set", "ana@example.com", "--videos", "unlimited")
+    assert res.stdout == "ana@example.com\tquestions/day default\tvideos unlimited\n"
+    assert _limits(conn) == [(uid, None, 2147483647)]
+    invoke("quota", "set", "ana@example.com", "--messages", "9")
+    assert _limits(conn) == [(uid, 9, 2147483647)]  # omitted option keeps its value
+    res = invoke("quota", "set", "ana@example.com", "--messages", "default", "--videos", "default")
+    assert res.exit_code == 0
+    assert _limits(conn) == [(uid, None, None)]
+
+
+def test_quota_set_zero_is_allowed(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    assert invoke("quota", "set", "ana@example.com", "--messages", "0").exit_code == 0
+    assert _limits(conn) == [(uid, 0, None)]
+
+
+@pytest.mark.parametrize(
+    "opt,bad",
+    [
+        ("--messages", "-1"),
+        ("--messages", "abc"),
+        ("--messages", "unlimited"),
+        ("--messages", "2147483648"),
+        ("--videos", "-3"),
+        ("--videos", "1.5"),
+        ("--videos", "many"),
+        ("--videos", "2147483648"),
+    ],
+)
+def test_quota_set_invalid_values_exit_2_and_change_nothing(invoke, conn, opt, bad):
+    uid = _user(conn, "ana@example.com")
+    conn.execute(
+        "insert into user_limits (user_id, daily_messages, max_videos) values (%s, 5, 6)", (uid,)
+    )
+    res = invoke("quota", "set", "ana@example.com", opt, bad)
+    assert res.exit_code == 2
+    assert res.stdout == ""
+    assert res.stderr.startswith(f"error: invalid {opt} value {bad!r}")
+    assert _limits(conn) == [(uid, 5, 6)]
+
+
+def test_quota_set_requires_an_option(invoke, conn):
+    uid = _user(conn, "ana@example.com")
+    res = invoke("quota", "set", "ana@example.com")
+    assert res.exit_code == 2
+    assert res.stderr == "error: nothing to set: pass --messages and/or --videos\n"
+    assert _limits(conn) == []
+    assert uid
+
+
+def test_quota_set_invalid_email(invoke, conn):
+    res = invoke("quota", "set", "nope", "--messages", "1")
+    assert res.exit_code == 2
+    assert res.stderr == "error: invalid email: expected an address like name@example.com\n"
+
+
+def test_quota_help_explains_values():
+    top = runner.invoke(cli.app, ["--help"])
+    assert "quota" in top.stdout
+    # CI (GITHUB_ACTIONS) makes rich style the help; compare the plain text.
+    raw = runner.invoke(cli.app, ["quota", "set", "--help"]).stdout
+    help_out = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+    text = " ".join(help_out.split())
+    for word in ("default", "unlimited", "--messages", "--videos", "2147483647"):
+        assert word in text

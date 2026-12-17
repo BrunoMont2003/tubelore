@@ -152,6 +152,33 @@ def test_basic_auth_vars_are_not_required():
     assert "web" in config(env=env)
 
 
+@needs_compose
+def test_gateway_gets_quota_and_byok_env():
+    env = {**ENV, "BYOK_ENCRYPTION_KEY": "ab" * 32, "DAILY_MESSAGE_LIMIT": "5"}
+    gateway = config(env=env)["gateway"]["environment"]
+    assert gateway["BYOK_ENCRYPTION_KEY"] == "ab" * 32
+    assert gateway["DAILY_MESSAGE_LIMIT"] == "5"
+
+
+@needs_compose
+def test_daily_message_limit_defaults_to_20():
+    env = {k: v for k, v in ENV.items() if k != "DAILY_MESSAGE_LIMIT"}
+    assert config(env=env)["gateway"]["environment"]["DAILY_MESSAGE_LIMIT"] == "20"
+
+
+@needs_compose
+def test_byok_key_is_optional():
+    env = {k: v for k, v in ENV.items() if k != "BYOK_ENCRYPTION_KEY"}
+    gateway = config(env=env)["gateway"]["environment"]
+    assert gateway.get("BYOK_ENCRYPTION_KEY", "") == ""
+
+
+@needs_compose
+def test_worker_reads_the_env_file_for_video_limit():
+    # MAX_VIDEOS_PER_USER is read by the worker from the process environment (the .env file).
+    assert config("--profile", "worker")["worker"]["env_file"]
+
+
 def test_caddyfile_has_no_basic_auth():
     text = (INFRA / "Caddyfile").read_text()
     assert "basic_auth" not in text

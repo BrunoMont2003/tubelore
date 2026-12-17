@@ -81,6 +81,9 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET}
+      # Optional: 64 hex chars. Unset disables users' own API keys (quotas still apply).
+      BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-}
+      DAILY_MESSAGE_LIMIT: ${DAILY_MESSAGE_LIMIT:-20}
     depends_on:
       brain:
         condition: service_healthy

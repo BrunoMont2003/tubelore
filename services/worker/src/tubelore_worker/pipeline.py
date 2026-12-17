@@ -1,6 +1,7 @@
 """Ingestion jobs: sync_source and the per-video ingest_video state machine."""
 
 import logging
+import os
 import random
 import time
 import uuid
@@ -34,6 +35,33 @@ log = logging.getLogger(__name__)
 SYNC_SOURCE = "sync_source"
 INGEST_VIDEO = "ingest_video"
 _DONE_STATES = (VideoState.INDEXED, VideoState.NO_CAPTIONS)
+
+DEFAULT_MAX_VIDEOS_PER_USER = 300
+DEFAULT_DAILY_MESSAGES = 20
+UNLIMITED = 2147483647  # int4 max, stored in user_limits to mean "no limit"
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {raw!r}")
+    return value
+
+
+def default_max_videos() -> int:
+    """Video limit when `user_limits.max_videos` is unset (env MAX_VIDEOS_PER_USER)."""
+    return _env_int("MAX_VIDEOS_PER_USER", DEFAULT_MAX_VIDEOS_PER_USER)
+
+
+def default_daily_messages() -> int:
+    """Daily question limit when unset (env DAILY_MESSAGE_LIMIT, same as the gateway)."""
+    return _env_int("DAILY_MESSAGE_LIMIT", DEFAULT_DAILY_MESSAGES)
 
 
 @dataclass
@@ -103,6 +131,86 @@ def user_id_for_email(conn: psycopg.Connection, email: str) -> str:
     return str(row[0])
 
 
+def _parse_limit(option: str, raw: str, *, unlimited: bool) -> int | None:
+    """`default` -> None (use the default), `unlimited` -> UNLIMITED, else 0..UNLIMITED."""
+    text = raw.strip().lower()
+    if text == "default":
+        return None
+    if unlimited and text == "unlimited":
+        return UNLIMITED
+    allowed = (
+        "a whole number, 'default' or 'unlimited'" if unlimited else ("a whole number or 'default'")
+    )
+    try:
+        value = int(text)
+    except ValueError:
+        value = -1
+    if not 0 <= value <= UNLIMITED or not text.isdigit():
+        raise ValueError(f"invalid {option} value {raw!r}: expected {allowed}")
+    return value
+
+
+def parse_messages_limit(raw: str) -> int | None:
+    return _parse_limit("--messages", raw, unlimited=False)
+
+
+def parse_videos_limit(raw: str) -> int | None:
+    return _parse_limit("--videos", raw, unlimited=True)
+
+
+def quota_report(conn: psycopg.Connection, email: str) -> tuple[tuple[int, int], tuple[int, int]]:
+    """((questions used today UTC, limit), (videos requested, limit)) for the user."""
+    user_id = user_id_for_email(conn, email)
+    limits = conn.execute(
+        "select daily_messages, max_videos from user_limits where user_id = %s", (user_id,)
+    ).fetchone() or (None, None)
+    asked = conn.execute(
+        "select coalesce(sum(messages), 0) from daily_usage "
+        "where user_id = %s and day = (now() at time zone 'utc')::date",
+        (user_id,),
+    ).fetchone()[0]
+    videos = conn.execute(
+        "select count(*) from videos where requested_by = %s", (user_id,)
+    ).fetchone()[0]
+    messages_limit = default_daily_messages() if limits[0] is None else limits[0]
+    videos_limit = default_max_videos() if limits[1] is None else limits[1]
+    return (int(asked), messages_limit), (videos, videos_limit)
+
+
+def set_quota(
+    conn: psycopg.Connection,
+    email: str,
+    messages: tuple[int | None] | None,
+    videos: tuple[int | None] | None,
+) -> tuple[int | None, int | None]:
+    """Upsert the user's limits; an omitted (None) side keeps its stored value.
+
+    Each side is a 1-tuple so that "not given" (None) differs from "reset to default" ((None,)).
+    """
+    user_id = user_id_for_email(conn, email)
+    conn.execute(
+        """
+        insert into user_limits (user_id, daily_messages, max_videos)
+        values (%(u)s, %(m)s, %(v)s)
+        on conflict (user_id) do update set
+          daily_messages = case when %(sm)s then excluded.daily_messages
+                                else user_limits.daily_messages end,
+          max_videos = case when %(sv)s then excluded.max_videos else user_limits.max_videos end,
+          updated_at = now()
+        """,
+        {
+            "u": user_id,
+            "m": messages[0] if messages else None,
+            "v": videos[0] if videos else None,
+            "sm": messages is not None,
+            "sv": videos is not None,
+        },
+    )
+    return conn.execute(
+        "select daily_messages, max_videos from user_limits where user_id = %s", (user_id,)
+    ).fetchone()
+
+
 def assign_workspace(conn: psycopg.Connection, workspace_id: str, email: str) -> None:
     """Make the user with `email` the workspace owner."""
     user_id = user_id_for_email(conn, email)
@@ -149,14 +257,49 @@ def add_source(conn: psycopg.Connection, workspace_id: str, source: SourceRef) -
     return source_id
 
 
+def _remaining_videos(conn: psycopg.Connection, owner_id: str) -> int:
+    """How many new videos the owner may still request. Call under `_lock_owner`."""
+    limit, used = conn.execute(
+        """
+        select (select max_videos from user_limits where user_id = %(o)s),
+               (select count(*) from videos where requested_by = %(o)s)
+        """,
+        {"o": owner_id},
+    ).fetchone()
+    return max((default_max_videos() if limit is None else limit) - used, 0)
+
+
+def _lock_owner(conn: psycopg.Connection, owner_id: str) -> None:
+    """Serialize video-quota decisions of one owner until the transaction ends.
+
+    Two syncs of the same owner (different sources) would otherwise both read the same count
+    and together overshoot the limit. A transaction-level advisory lock keyed on the owner
+    makes the count + insert atomic per owner without locking `users` (which auth and the
+    gateway write to) and without blocking other owners or readers.
+    """
+    conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended('tubelore:video_quota:' || %s, 0))",
+        (owner_id,),
+    )
+
+
 def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
-    """Upsert the source's videos and queue ingestion; returns jobs enqueued."""
+    """Upsert the source's videos and queue ingestion; returns jobs enqueued.
+
+    For a source whose workspace has an owner, videos already in `videos` are linked for free;
+    new ones are created (`requested_by` = owner) only while the owner is under their video
+    limit, in listing order. The rest are left out and counted in `sources.skipped_videos`.
+    Ownerless sources (CLI/legacy) are uncapped.
+    """
     row = conn.execute(
-        "select kind, youtube_ref from sources where id = %s", (source_id,)
+        "select s.kind, s.youtube_ref, w.owner_id from sources s "
+        "join workspaces w on w.id = s.workspace_id where s.id = %s",
+        (source_id,),
     ).fetchone()
     if not row:
         raise LookupError(f"source not found: {source_id}")
-    source = SourceRef(*row)
+    source = SourceRef(row[0], row[1])
+    owner_id = str(row[2]) if row[2] else None
     if source.kind == "video":
         listing = Listing(None, None, [ListedVideo(source.ref, None, None)])
         videos = listing.videos
@@ -169,25 +312,40 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
             raise
         videos = [v for v in listing.videos if keep_listed(v)]
     enqueued = 0
+    skipped = 0
     with conn.transaction():
+        remaining = None
+        if owner_id:
+            _lock_owner(conn, owner_id)
+            remaining = _remaining_videos(conn, owner_id)
         for v in videos:
-            video_id, state = conn.execute(
+            if remaining is not None and remaining <= 0:
+                exists = conn.execute(
+                    "select 1 from videos where youtube_id = %s", (v.youtube_id,)
+                ).fetchone()
+                if not exists:
+                    skipped += 1
+                    continue
+            video_id, state, created = conn.execute(
                 """
-                insert into videos (youtube_id, title, duration_s, channel_youtube_id)
-                values (%s, %s, %s, %s)
+                insert into videos (youtube_id, title, duration_s, channel_youtube_id, requested_by)
+                values (%s, %s, %s, %s, %s)
                 on conflict (youtube_id) do update set
                   duration_s = coalesce(videos.duration_s, excluded.duration_s),
                   channel_youtube_id = coalesce(
                     videos.channel_youtube_id, excluded.channel_youtube_id)
-                returning id, state
+                returning id, state, (xmax = 0)
                 """,
                 (
                     v.youtube_id,
                     v.title,
                     v.duration_s,
                     listing.youtube_id if source.kind == "channel" else None,
+                    owner_id,
                 ),
             ).fetchone()
+            if created and remaining is not None:
+                remaining -= 1
             conn.execute(
                 "insert into source_videos (source_id, video_id) values (%s, %s) "
                 "on conflict do nothing",
@@ -200,8 +358,8 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
         conn.execute(
             "update sources set title = coalesce(%s, title), "
             "youtube_id = coalesce(%s, youtube_id), "
-            "last_synced_at = now() where id = %s",
-            (listing.title, listing.youtube_id, source_id),
+            "skipped_videos = %s, last_synced_at = now() where id = %s",
+            (listing.title, listing.youtube_id, skipped, source_id),
         )
     return enqueued
 

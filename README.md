@@ -41,6 +41,9 @@ LLM provider key:
 | `BETTER_AUTH_SECRET` | — | required by the gateway; signs session cookies (`openssl rand -hex 32`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | required by the gateway; Google OAuth client, see [Google sign-in](docs/06-deploy.md#google-sign-in) |
 | `BETTER_AUTH_URL` | `CORS_ORIGIN` | public URL of the app; the Google redirect URI is `<url>/v1/auth/callback/google` |
+| `DAILY_MESSAGE_LIMIT` | `20` | questions per user per day on the owner's key (gateway) |
+| `MAX_VIDEOS_PER_USER` | `300` | new videos per user; videos already indexed are free (worker) |
+| `BYOK_ENCRYPTION_KEY` | — | optional, 64 hex chars (`openssl rand -hex 32`); enables users' own API keys. Don't change it once keys are stored |
 
 Sign-in is Google only and invite-only. Invite your email, sign in once in the web app, then
 take ownership of an existing workspace (or create one with `--owner`):
@@ -49,6 +52,10 @@ take ownership of an existing workspace (or create one with `--owner`):
 uv run tubelore-worker invite add you@example.com
 uv run tubelore-worker workspace assign <WORKSPACE_ID> you@example.com
 ```
+
+Quotas: each user gets 20 questions a day and 300 new videos; saving an own API key (Groq,
+OpenAI, Anthropic or Gemini) removes the question limit. Inspect or change limits with
+`tubelore-worker quota show|set` ([details](docs/06-deploy.md#quotas-and-own-api-keys)).
 
 `LLM_MODEL` examples:
 
