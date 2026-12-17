@@ -34,7 +34,7 @@ community.
 4. Auto-sync: new uploads of followed channels are ingested daily.
 5. Web chat with streaming answers and **verified citations** (click → YouTube at that second).
 6. Telegram bot: link account with a one-time deep link, choose workspace, ask, get cited answers.
-7. Bring-your-own-key (optional) + a small free quota on the owner's key.
+7. Bring-your-own-key (optional) + a small free quota on the owner's key (done: 20 questions/day and 300 videos per user).
 8. Eval suite + tracing in CI from day one.
 
 ## Explicitly out of scope for v0.1

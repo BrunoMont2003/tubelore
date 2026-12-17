@@ -32,6 +32,9 @@ in the [README](../README.md#local-setup), the deployment needs:
 | `BETTER_AUTH_SECRET` | output of `openssl rand -hex 32` | signs session cookies; the gateway refuses to start without it |
 | `GOOGLE_CLIENT_ID` | `123-abc.apps.googleusercontent.com` | Google OAuth client, see [Google sign-in](#google-sign-in) |
 | `GOOGLE_CLIENT_SECRET` | from the Google console | Google OAuth client secret |
+| `BYOK_ENCRYPTION_KEY` | output of `openssl rand -hex 32` | optional; encrypts users' own API keys. Unset disables own keys (quotas still apply). Never change it once keys are stored, or users must re-enter them |
+| `DAILY_MESSAGE_LIMIT` | `20` (default) | questions per user per day on the owner's key |
+| `MAX_VIDEOS_PER_USER` | `300` (default) | new videos each user may request; the worker reads it from the env file |
 
 The gateway derives its public URL (`BETTER_AUTH_URL`) from `TUBELORE_ORIGIN`, so the Google
 redirect URI is `<TUBELORE_ORIGIN>/v1/auth/callback/google`.
@@ -80,6 +83,26 @@ $COMPOSE run --rm worker tubelore-worker workspace assign <WORKSPACE_ID> you@exa
 
 `workspace assign` fails if the email has not signed in yet. New workspaces can also be created
 for a user with `workspace create "Name" --owner you@example.com`.
+
+## Quotas and own API keys
+
+- Each user gets **20 questions per day** (UTC) on the owner's key (`DAILY_MESSAGE_LIMIT`).
+  A user who saves their own key (Groq, OpenAI, Anthropic or Google Gemini, in Settings) has
+  **no limit** and their questions use that key. Own keys need `BYOK_ENCRYPTION_KEY`; without it
+  the settings form is hidden and quotas still work.
+- Each user may request **300 new videos** (`MAX_VIDEOS_PER_USER`). Videos already indexed for
+  anyone are shared and free. Videos over the limit are skipped and the source shows how many.
+- A brain error does not refund a question: the count goes up before the brain is called.
+
+Show and change a user's limits from the VM (the user must have signed in once; an option you
+leave out keeps its value, `default` goes back to the env value):
+
+```bash
+$COMPOSE run --rm worker tubelore-worker quota show friend@example.com
+$COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages 50 --videos 600
+$COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages default
+$COMPOSE run --rm worker tubelore-worker quota set you@example.com --videos unlimited   # owner
+```
 
 ## Run
 
