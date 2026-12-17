@@ -45,7 +45,7 @@ def _daemon_available() -> bool:
 needs_compose = pytest.mark.skipif(not _compose_available(), reason="docker compose not installed")
 
 
-def config(*args: str, env: dict[str, str] = ENV, resolve: bool = False) -> dict:
+def config(*args: str, env: dict[str, str] = ENV) -> dict:
     out = subprocess.run(
         [
             DOCKER,
@@ -54,7 +54,8 @@ def config(*args: str, env: dict[str, str] = ENV, resolve: bool = False) -> dict
             str(INFRA / "compose.prod.yml"),
             *args,
             "config",
-            *([] if resolve else ["--no-env-resolution"]),
+            # Interpolates ${VAR} but never reads env files, which CI does not have.
+            "--no-env-resolution",
             "--format",
             "json",
         ],
@@ -121,7 +122,7 @@ def test_images_default_to_local_and_keep_build():
 
 @needs_compose
 def test_gateway_gets_auth_env_and_web_has_no_basic_auth_env():
-    services = config(resolve=True, env={**ENV, "TUBELORE_ORIGIN": "https://t.example.com"})
+    services = config(env={**ENV, "TUBELORE_ORIGIN": "https://t.example.com"})
     gateway = services["gateway"]["environment"]
     assert gateway["BETTER_AUTH_URL"] == "https://t.example.com"
     assert gateway["CORS_ORIGIN"] == "https://t.example.com"
