@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 
-vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn() }));
+vi.mock("../src/lib/navigate", () => ({ navigate: vi.fn(), openInNewTab: vi.fn() }));
 
 type Handler = (body: any) => Response | Promise<Response>;
 
@@ -46,6 +46,7 @@ beforeEach(() => {
     "GET /v1/me/usage": () => json(200, usage(5)),
     "GET /v1/models": () => json(200, MODELS),
     "GET /v1/me/api-key": () => json(200, null),
+    "GET /v1/me/telegram": () => json(200, { bot_username: "tubelore_bot", linked: false }),
   };
   vi.stubGlobal(
     "fetch",

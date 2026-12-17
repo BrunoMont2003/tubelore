@@ -70,3 +70,18 @@ export type AnswerStatus = "streaming" | "done" | "error";
 export type ChatTurn =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; citations: Citation[]; status: AnswerStatus; error?: string };
+
+export type TelegramStatus =
+  | { bot_username: string; linked: false }
+  | {
+      bot_username: string;
+      linked: true;
+      username: string | null;
+      linked_at: string;
+      workspace: { id: string; name: string } | null;
+    };
+
+export interface TelegramLink {
+  url: string;
+  expires_at: string;
+}
