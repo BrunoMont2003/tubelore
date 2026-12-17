@@ -1,16 +1,27 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { webAdapter } from "./adapters/web.js";
 import type { AuthGateway } from "./auth.js";
-import { BrainUnavailableError, type BrainClient, type BrainRequest } from "./brain/client.js";
+import { createAnswerService, nextUtcMidnight, utcDay } from "./answer.js";
+import { BrainUnavailableError, type BrainClient } from "./brain/client.js";
 import { byokUnavailable, listProviders, parseApiKeyInput } from "./byok.js";
 import type { KeyCipher } from "./crypto.js";
 import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
 import type { WorkspaceRepository } from "./repository.js";
 import type { UsageRepository } from "./usage.js";
+import { newLinkToken, hashLinkToken, type TelegramService } from "./telegram/service.js";
+import type { TelegramRepository } from "./telegram/repository.js";
 import { parseRef } from "./youtube.js";
+
+export interface TelegramFeature {
+  botUsername: string;
+  webhookSecret: string;
+  repo: Pick<TelegramRepository, "getStatus" | "createLinkToken" | "unlink">;
+  service: Pick<TelegramService, "handleUpdate">;
+}
 
 export interface AppDeps {
   auth: AuthGateway;
@@ -25,10 +36,15 @@ export interface AppDeps {
   corsOrigin: string;
   /** The only browser origin allowed to send state-changing requests to the session-guarded routes. */
   trustedOrigin: string;
+  /** Absent when TELEGRAM_* is not configured: the webhook answers 404 and /v1/me/telegram* answer 503. */
+  telegram?: TelegramFeature;
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_NAME_CHARS = 80;
+const LINK_TOKEN_TTL_MS = 10 * 60_000;
+const telegramUnavailable = { error: "telegram_unavailable", message: "Telegram is not enabled on this server" };
+const digest = (value: string) => createHash("sha256").update(value).digest();
 const notFound = { error: "workspace_not_found", message: "Workspace not found" };
 
 function parseName(input: unknown): { ok: true; name: string } | { ok: false; message: string } {
@@ -41,17 +57,33 @@ function parseName(input: unknown): { ok: true; name: string } | { ok: false; me
   return { ok: true, name: trimmed };
 }
 
-const utcDay = (now: Date) => now.toISOString().slice(0, 10);
-const nextUtcMidnight = (now: Date) =>
-  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
-
-export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = () => new Date(), corsOrigin, trustedOrigin }: AppDeps): Hono {
+export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = () => new Date(), corsOrigin, trustedOrigin, telegram }: AppDeps): Hono {
   const app = new Hono();
+  const answers = createAnswerService({ repo, brain, usage, dailyLimit, cipher, now });
 
   app.use("*", cors({ origin: corsOrigin }));
   app.get("/healthz", (c) => c.json({ status: "ok" }));
   // Sign-in, callbacks and session endpoints; registered before the session guard below.
   app.on(["GET", "POST"], "/v1/auth/*", (c) => auth.handler(c.req.raw));
+
+  // Telegram calls this with its own secret header, so it sits outside the session guard and the Origin check.
+  app.post("/v1/telegram/webhook", async (c) => {
+    if (!telegram) return c.json({ error: "not_found", message: "Not found" }, 404);
+    const given = c.req.header("x-telegram-bot-api-secret-token") ?? "";
+    // Digests have equal length, so the comparison is constant-time whatever the input length.
+    if (!timingSafeEqual(digest(given), digest(telegram.webhookSecret))) {
+      return c.json({ error: "unauthorized", message: "Invalid secret token" }, 401);
+    }
+    let update: unknown;
+    try {
+      update = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request", message: "body must be valid JSON" }, 400);
+    }
+    // Handled in the background: Telegram re-sends an update that is not acknowledged quickly.
+    if (!telegram.service.handleUpdate(update)) return c.json({ error: "invalid_request", message: "not an update" }, 400);
+    return c.body(null, 200);
+  });
 
   const v1 = new Hono<AuthEnv>();
   // CSRF defence for the cookie session: browsers always send Origin on cross-origin writes.
@@ -128,6 +160,33 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     return c.body(null, 204);
   });
 
+  v1.get("/me/telegram", async (c) => {
+    if (!telegram) return c.json(telegramUnavailable, 503);
+    const status = await telegram.repo.getStatus(c.var.user.id);
+    if (!status) return c.json({ bot_username: telegram.botUsername, linked: false });
+    return c.json({
+      bot_username: telegram.botUsername,
+      linked: true,
+      username: status.username,
+      linked_at: status.linked_at,
+      workspace: status.workspace,
+    });
+  });
+
+  v1.post("/me/telegram/link", async (c) => {
+    if (!telegram) return c.json(telegramUnavailable, 503);
+    const token = newLinkToken();
+    const expiresAt = new Date(now().getTime() + LINK_TOKEN_TTL_MS);
+    await telegram.repo.createLinkToken(c.var.user.id, hashLinkToken(token), expiresAt);
+    return c.json({ url: `https://t.me/${telegram.botUsername}?start=${token}`, expires_at: expiresAt.toISOString() }, 201);
+  });
+
+  v1.delete("/me/telegram", async (c) => {
+    if (!telegram) return c.json(telegramUnavailable, 503);
+    await telegram.repo.unlink(c.var.user.id);
+    return c.body(null, 204);
+  });
+
   v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces(c.var.user.id)));
 
   v1.post("/workspaces", async (c) => {
@@ -186,50 +245,10 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     const parsed = parseMessagesBody(raw);
     if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
 
-    const workspaceId = c.req.param("id");
-    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
-
-    // Own key: forwarded to the brain and never counted. Otherwise count against today's free questions
-    // (a brain failure below does not refund).
-    const request: BrainRequest = { workspace_id: workspaceId, messages: parsed.messages };
-    const own = cipher ? await usage.getApiKey(c.var.user.id) : null;
-    if (own && cipher) {
-      try {
-        request.model = own.model;
-        request.api_key = cipher.decrypt(own.encrypted_key);
-      } catch {
-        return c.json(
-          { error: "key_unreadable", message: "Your stored API key could not be read. Remove it and add it again." },
-          500,
-        );
-      }
-    } else {
-      const at = now();
-      const taken = await usage.consumeMessage(c.var.user.id, utcDay(at), dailyLimit);
-      if (!taken.allowed) {
-        return c.json(
-          {
-            error: "quota_exceeded",
-            message: `You have used your ${taken.limit} free questions for today. Add your own API key to keep asking.`,
-            limit: taken.limit,
-            used: taken.used,
-            resets_at: nextUtcMidnight(at),
-          },
-          429,
-        );
-      }
-    }
-
     const upstream = new AbortController();
-    let answer;
-    try {
-      answer = await brain.answer(request, upstream.signal);
-    } catch (err) {
-      if (err instanceof BrainUnavailableError) {
-        return c.json({ error: "brain_unavailable", message: "Brain service unavailable" }, 502);
-      }
-      throw err;
-    }
+    const result = await answers.answer(c.var.user.id, c.req.param("id"), parsed.messages, upstream.signal);
+    if (!result.ok) return c.json(result.body, result.status);
+    const answer = result.events;
 
     return streamSSE(c, async (stream) => {
       stream.onAbort(() => upstream.abort());

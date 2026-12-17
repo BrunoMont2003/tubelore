@@ -173,6 +173,28 @@ def test_byok_key_is_optional():
     assert gateway.get("BYOK_ENCRYPTION_KEY", "") == ""
 
 
+TELEGRAM_ENV = {
+    "TELEGRAM_BOT_TOKEN": "123:abc",
+    "TELEGRAM_BOT_USERNAME": "tubelore_bot",
+    "TELEGRAM_WEBHOOK_SECRET": "s3cret_-",
+}
+
+
+@needs_compose
+def test_gateway_gets_telegram_env():
+    gateway = config(env={**ENV, **TELEGRAM_ENV})["gateway"]["environment"]
+    for name, value in TELEGRAM_ENV.items():
+        assert gateway[name] == value
+
+
+@needs_compose
+def test_telegram_env_is_optional():
+    env = {k: v for k, v in ENV.items() if k not in TELEGRAM_ENV}
+    gateway = config(env=env)["gateway"]["environment"]
+    for name in TELEGRAM_ENV:
+        assert gateway.get(name, "") == ""
+
+
 @needs_compose
 def test_worker_reads_the_env_file_for_video_limit():
     # MAX_VIDEOS_PER_USER is read by the worker from the process environment (the .env file).
@@ -184,6 +206,13 @@ def test_caddyfile_has_no_basic_auth():
     assert "basic_auth" not in text
     assert "TUBELORE_USER" not in text and "TUBELORE_PASSWORD_HASH" not in text
     assert "flush_interval -1" in text
+
+
+def test_caddy_proxies_the_telegram_webhook_to_the_gateway():
+    # /v1/telegram/webhook falls under the /v1/* route; no dedicated route is needed.
+    text = (INFRA / "Caddyfile").read_text()
+    assert "handle /v1/*" in text
+    assert "reverse_proxy gateway:" in text
 
 
 @pytest.mark.skipif(shutil.which("cloudflared") is None, reason="cloudflared not installed")

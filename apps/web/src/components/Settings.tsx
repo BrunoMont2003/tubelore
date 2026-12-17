@@ -7,6 +7,7 @@ import {
   saveApiKey,
   UnauthorizedError,
 } from "../lib/api";
+import { TelegramSection } from "./TelegramSection";
 import type { ProviderModels, SavedApiKey } from "../lib/types";
 
 const FIELD = "w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm";
@@ -229,6 +230,8 @@ export function Settings({
             </form>
           </>
         )}
+
+        <TelegramSection onExpired={onExpired} />
       </div>
     </div>
   );
