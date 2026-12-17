@@ -84,6 +84,10 @@ services:
       # Optional: 64 hex chars. Unset disables users' own API keys (quotas still apply).
       BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-}
       DAILY_MESSAGE_LIMIT: ${DAILY_MESSAGE_LIMIT:-20}
+      # Optional, all three or none: the Telegram bot. Unset disables it (see docs/06-deploy.md).
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
     depends_on:
       brain:
         condition: service_healthy

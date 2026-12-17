@@ -138,3 +138,20 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 - **Rejected:** Supabase Auth (second vendor, pause risk); magic links (needs an email
   provider and deliverability work); open sign-up with quotas (abuse risk before quotas
   exist).
+
+## ADR-017: Telegram via webhook with an in-memory per-chat queue
+
+- **Context:** Telegram re-sends an update whose webhook is not answered in time (grammY's own
+  timeout is 10 s). A RAG answer takes 2-40 s, so answering inside the request handler makes
+  the bot reply to the same update several times.
+- **Decision:** the gateway exposes `POST /v1/telegram/webhook`, checks the
+  `X-Telegram-Bot-Api-Secret-Token` header in constant time and acknowledges immediately.
+  The update is handled in a background in-memory queue: updates of the same chat run one at a
+  time, in order, and duplicate `update_id`s (the last 1,000 seen) are dropped. The answer
+  streams into the message by editing it about once per second. The webhook is registered on
+  gateway start. Private chats only.
+- **Rejected:** long polling (an always-on outbound loop works, but the webhook is already
+  exposed through the tunnel and ADR-013 chose webhooks); `webhookCallback` with a long
+  middleware (Telegram re-sends the update and the user gets duplicate answers); an external
+  queue (extra infrastructure for ten users).
+- **Consequence:** a gateway restart drops in-flight answers; the user asks again.

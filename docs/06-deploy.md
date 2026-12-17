@@ -35,6 +35,9 @@ in the [README](../README.md#local-setup), the deployment needs:
 | `BYOK_ENCRYPTION_KEY` | output of `openssl rand -hex 32` | optional; encrypts users' own API keys. Unset disables own keys (quotas still apply). Never change it once keys are stored, or users must re-enter them |
 | `DAILY_MESSAGE_LIMIT` | `20` (default) | questions per user per day on the owner's key |
 | `MAX_VIDEOS_PER_USER` | `300` (default) | new videos each user may request; the worker reads it from the env file |
+| `TELEGRAM_BOT_TOKEN` | from @BotFather | optional; the Telegram bot, see [Telegram bot](#telegram-bot). Set all three Telegram variables or none |
+| `TELEGRAM_BOT_USERNAME` | `tubelore_bot` | the bot's username without `@` |
+| `TELEGRAM_WEBHOOK_SECRET` | output of `openssl rand -hex 32` | Telegram sends it back in a header; 1-256 chars of `A-Za-z0-9_-` |
 
 The gateway derives its public URL (`BETTER_AUTH_URL`) from `TUBELORE_ORIGIN`, so the Google
 redirect URI is `<TUBELORE_ORIGIN>/v1/auth/callback/google`.
@@ -106,6 +109,27 @@ $COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages
 $COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages default
 $COMPOSE run --rm worker tubelore-worker quota set you@example.com --videos unlimited   # owner
 ```
+
+## Telegram bot
+
+Optional. Without the three variables the bot is disabled and Settings shows that Telegram is
+not enabled.
+
+1. In Telegram open [@BotFather](https://t.me/BotFather), send `/newbot` and follow the
+   prompts. Copy the bot **username** (without `@`) and the **token**.
+2. Generate the webhook secret: `openssl rand -hex 32`.
+3. Add `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` and `TELEGRAM_WEBHOOK_SECRET` to `.env` on
+   the VM (all three; a partial set stops the gateway at startup) and restart the stack.
+4. On start the gateway registers the webhook at `<TUBELORE_ORIGIN>/v1/telegram/webhook`
+   (Caddy already proxies `/v1/*` to the gateway, so there is no extra route). A failure to
+   register is logged and does not stop the gateway.
+5. Users link their account from **Settings → Connect Telegram**: the link opens the bot with a
+   single-use token that expires in 10 minutes.
+
+The bot works in **private chats only**. Commands: `/workspace` (switch workspace), `/new`
+(start a new conversation; the bot remembers the last 6 turns) and `/help`. Answers count
+against the same daily quota as the web, or use the user's own key. A gateway restart drops
+answers in progress ([ADR-017](04-decisions.md)).
 
 ## Run
 
