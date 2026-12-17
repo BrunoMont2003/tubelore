@@ -3,16 +3,25 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { webAdapter } from "./adapters/web.js";
 import type { AuthGateway } from "./auth.js";
-import { BrainUnavailableError, type BrainClient } from "./brain/client.js";
+import { BrainUnavailableError, type BrainClient, type BrainRequest } from "./brain/client.js";
+import { byokUnavailable, listProviders, parseApiKeyInput } from "./byok.js";
+import type { KeyCipher } from "./crypto.js";
 import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
 import type { WorkspaceRepository } from "./repository.js";
+import type { UsageRepository } from "./usage.js";
 import { parseRef } from "./youtube.js";
 
 export interface AppDeps {
   auth: AuthGateway;
   repo: WorkspaceRepository;
-  brain: Pick<BrainClient, "answer">;
+  brain: Pick<BrainClient, "answer" | "checkKey">;
+  usage: UsageRepository;
+  /** Free questions per user and UTC day, unless `user_limits` overrides it. */
+  dailyLimit: number;
+  /** Null when BYOK_ENCRYPTION_KEY is unset: own-key routes answer 503 and stored keys are ignored. */
+  cipher: KeyCipher | null;
+  now?: () => Date;
   corsOrigin: string;
   /** The only browser origin allowed to send state-changing requests to the session-guarded routes. */
   trustedOrigin: string;
@@ -32,7 +41,11 @@ function parseName(input: unknown): { ok: true; name: string } | { ok: false; me
   return { ok: true, name: trimmed };
 }
 
-export function createApp({ auth, repo, brain, corsOrigin, trustedOrigin }: AppDeps): Hono {
+const utcDay = (now: Date) => now.toISOString().slice(0, 10);
+const nextUtcMidnight = (now: Date) =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
+
+export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = () => new Date(), corsOrigin, trustedOrigin }: AppDeps): Hono {
   const app = new Hono();
 
   app.use("*", cors({ origin: corsOrigin }));
@@ -53,6 +66,67 @@ export function createApp({ auth, repo, brain, corsOrigin, trustedOrigin }: AppD
   v1.use("*", authenticate(auth));
 
   v1.get("/me", (c) => c.json(c.var.user));
+
+  v1.get("/models", (c) => c.json({ providers: listProviders() }));
+
+  v1.get("/me/usage", async (c) => {
+    const at = now();
+    const day = utcDay(at);
+    const [status, key] = await Promise.all([
+      usage.usage(c.var.user.id, day, dailyLimit),
+      cipher ? usage.getApiKey(c.var.user.id) : null,
+    ]);
+    const byok = key ? { provider: key.provider, model: key.model, key_hint: key.key_hint } : null;
+    return c.json({ day, used: status.used, limit: status.limit, resets_at: nextUtcMidnight(at), byok });
+  });
+
+  const publicKey = (k: { provider: string; model: string; key_hint: string; updated_at: string }) => ({
+    provider: k.provider,
+    model: k.model,
+    key_hint: k.key_hint,
+    updated_at: k.updated_at,
+  });
+
+  v1.get("/me/api-key", async (c) => {
+    if (!cipher) return c.json(byokUnavailable, 503);
+    const key = await usage.getApiKey(c.var.user.id);
+    return c.json(key ? publicKey(key) : null);
+  });
+
+  v1.put("/me/api-key", async (c) => {
+    if (!cipher) return c.json(byokUnavailable, 503);
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request", message: "body must be valid JSON" }, 400);
+    }
+    const parsed = parseApiKeyInput(raw);
+    if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
+    let checked;
+    try {
+      checked = await brain.checkKey({ model: parsed.model, api_key: parsed.apiKey });
+    } catch (err) {
+      if (err instanceof BrainUnavailableError) {
+        return c.json({ error: "brain_unavailable", message: "Brain service unavailable" }, 502);
+      }
+      throw err;
+    }
+    if (!checked.ok) return c.json({ error: checked.error, message: checked.message }, 400);
+    const saved = await usage.saveApiKey(c.var.user.id, {
+      provider: parsed.provider,
+      model: parsed.model,
+      encrypted_key: cipher.encrypt(parsed.apiKey),
+      key_hint: parsed.apiKey.slice(-4),
+    });
+    return c.json(publicKey(saved));
+  });
+
+  v1.delete("/me/api-key", async (c) => {
+    if (!cipher) return c.json(byokUnavailable, 503);
+    await usage.deleteApiKey(c.var.user.id);
+    return c.body(null, 204);
+  });
 
   v1.get("/workspaces", async (c) => c.json(await repo.listWorkspaces(c.var.user.id)));
 
@@ -115,10 +189,41 @@ export function createApp({ auth, repo, brain, corsOrigin, trustedOrigin }: AppD
     const workspaceId = c.req.param("id");
     if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
 
+    // Own key: forwarded to the brain and never counted. Otherwise count against today's free questions
+    // (a brain failure below does not refund).
+    const request: BrainRequest = { workspace_id: workspaceId, messages: parsed.messages };
+    const own = cipher ? await usage.getApiKey(c.var.user.id) : null;
+    if (own && cipher) {
+      try {
+        request.model = own.model;
+        request.api_key = cipher.decrypt(own.encrypted_key);
+      } catch {
+        return c.json(
+          { error: "key_unreadable", message: "Your stored API key could not be read. Remove it and add it again." },
+          500,
+        );
+      }
+    } else {
+      const at = now();
+      const taken = await usage.consumeMessage(c.var.user.id, utcDay(at), dailyLimit);
+      if (!taken.allowed) {
+        return c.json(
+          {
+            error: "quota_exceeded",
+            message: `You have used your ${taken.limit} free questions for today. Add your own API key to keep asking.`,
+            limit: taken.limit,
+            used: taken.used,
+            resets_at: nextUtcMidnight(at),
+          },
+          429,
+        );
+      }
+    }
+
     const upstream = new AbortController();
     let answer;
     try {
-      answer = await brain.answer({ workspace_id: workspaceId, messages: parsed.messages }, upstream.signal);
+      answer = await brain.answer(request, upstream.signal);
     } catch (err) {
       if (err instanceof BrainUnavailableError) {
         return c.json({ error: "brain_unavailable", message: "Brain service unavailable" }, 502);

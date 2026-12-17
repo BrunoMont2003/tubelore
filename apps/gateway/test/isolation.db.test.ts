@@ -1,9 +1,11 @@
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { quotaDeps } from "./fakes.js";
 import type { AuthGateway, AuthUser } from "../src/auth.js";
 import type { BrainClient } from "../src/brain/client.js";
 import { createPgRepository } from "../src/repository.js";
+import { createPgUsageRepository } from "../src/usage.js";
 
 // Runs against a migrated Postgres (CI node job, or `make migrate` locally); skipped otherwise.
 const url = process.env.DATABASE_URL_TEST;
@@ -23,8 +25,11 @@ describe.skipIf(!url)("tenant isolation through the HTTP app on the real schema"
     answer: vi.fn<BrainClient["answer"]>(async () => {
       throw new Error("brain must not be called");
     }),
+    checkKey: vi.fn<BrainClient["checkKey"]>(async () => {
+      throw new Error("brain must not be called");
+    }),
   };
-  const app = createApp({ auth, repo, brain, trustedOrigin: TRUSTED, corsOrigin: TRUSTED });
+  const app = createApp({ ...quotaDeps(), usage: createPgUsageRepository(url!), auth, repo, brain, trustedOrigin: TRUSTED, corsOrigin: TRUSTED });
 
   let wa = "";
   let wb = "";
