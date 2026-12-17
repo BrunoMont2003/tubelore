@@ -19,7 +19,7 @@ Branch: `feat/phase-2-auth-workspaces` (slice 1) · Runners: `uv run pytest` (Py
 | T2 | S4 | Workspace ownership (`workspaces.owner_id`), owner-scoped queries, existing workspace assigned to the owner | writer A | done | 45e9c8c |
 | T3 | S4 | API: create workspace, add/remove source (row + worker job) | writer A | done | 45e9c8c |
 | T4 | S4 | Web: sign-in screen, session, create workspace, add source | writer B | done | b656d21 |
-| T5 | S4 | Infra + docs: drop Caddy basic auth, auth env vars, invite command, deploy steps (Google OAuth client is a user step) | writer C | done | (T5 commit) |
+| T5 | S4 | Infra + docs: drop Caddy basic auth, auth env vars, invite command, deploy steps (Google OAuth client is a user step) | writer C | done | 15da889 |
 | T6 | S1 | Slice 2: quotas + BYOK | — | later | |
 | T7 | S1 | Slice 3: Telegram adapter (deep-link linking, workspace switch, streamed replies) | — | later | |
 | T8 | S1 | Slice 4: auto-sync of new uploads | — | later | |
