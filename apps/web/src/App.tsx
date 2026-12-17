@@ -1,15 +1,69 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssistantMessage } from "./components/AssistantMessage";
+import { AddForm } from "./components/AddForm";
+import { SignIn } from "./components/SignIn";
 import { SourcesPanel } from "./components/SourcesPanel";
-import { fetchSources, fetchWorkspaces, streamAnswer } from "./lib/api";
-import type { ChatTurn, SourceProgress, Workspace } from "./lib/types";
+import {
+  addSource,
+  createWorkspace,
+  fetchMe,
+  fetchSources,
+  fetchWorkspaces,
+  removeSource,
+  signOut,
+  streamAnswer,
+  UnauthorizedError,
+} from "./lib/api";
+import type { ChatTurn, SourceProgress, User, Workspace } from "./lib/types";
 
 type Assistant = Extract<ChatTurn, { role: "assistant" }>;
 
 /** How often source progress refreshes while some videos are still being ingested. */
 const SOURCES_POLL_MS = 30_000;
 
+/** Sign-in errors the gateway reports when the Google account has no invite. */
+const NO_INVITE_ERRORS = new Set(["unable_to_create_user", "signup_disabled"]);
+
+/** Reads the sign-in failure Better Auth redirected back with, if any. */
+function authNotice(): string | null {
+  const q = new URLSearchParams(window.location.search);
+  const code = q.get("error");
+  if (!q.has("auth_error") && !code) return null;
+  if (q.has("auth_error") && (!code || NO_INVITE_ERRORS.has(code))) {
+    return "This Google account has no invite. Ask the owner for one.";
+  }
+  return "Sign-in failed. Please try again.";
+}
+
 export function App() {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [notice] = useState(authNotice);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.has("auth_error") || q.has("error")) window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetchMe(ctl.signal)
+      .then(setUser)
+      .catch((e: Error) => {
+        if (ctl.signal.aborted) return;
+        if (e instanceof UnauthorizedError) setUser(null);
+        else setSessionError(e.message);
+      });
+    return () => ctl.abort();
+  }, []);
+
+  if (sessionError) return <p role="alert" className="m-4 rounded bg-red-50 p-3 text-red-700">{sessionError}</p>;
+  if (user === undefined) return <p className="m-4 text-slate-500">Loading…</p>;
+  if (user === null) return <SignIn notice={notice} />;
+  return <Chat user={user} onSignedOut={() => setUser(null)} />;
+}
+
+function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
@@ -20,6 +74,14 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const [refresh, setRefresh] = useState(0);
+
+  /** Routes a failed call: an expired session returns to sign-in, anything else is the caller's to show. */
+  function expired(e: unknown): boolean {
+    if (!(e instanceof UnauthorizedError)) return false;
+    onSignedOut();
+    return true;
+  }
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -29,7 +91,8 @@ export function App() {
         setWorkspaceId((cur) => cur || list[0]?.id || "");
       })
       .catch((e: Error) => {
-        if (!ctl.signal.aborted) setLoadError(e.message);
+        if (ctl.signal.aborted || expired(e)) return;
+        setLoadError(e.message);
       });
     return () => ctl.abort();
   }, []);
@@ -38,24 +101,24 @@ export function App() {
     if (!workspaceId) return;
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setSources(null);
-    setSourcesError(null);
     const load = () =>
       fetchSources(workspaceId, ctl.signal)
         .then((list) => {
           setSources(list);
           setSourcesError(null);
-          if (list.some((s) => s.videos_pending > 0)) timer = setTimeout(load, SOURCES_POLL_MS);
+          // Freshly added sources have no sync timestamp until the worker has listed them.
+          if (list.some((s) => s.videos_pending > 0 || s.last_synced_at === null)) timer = setTimeout(load, SOURCES_POLL_MS);
         })
         .catch((e: Error) => {
-          if (!ctl.signal.aborted) setSourcesError(e.message);
+          if (ctl.signal.aborted || expired(e)) return;
+          setSourcesError(e.message);
         });
     load();
     return () => {
       ctl.abort();
       clearTimeout(timer);
     };
-  }, [workspaceId]);
+  }, [workspaceId, refresh]);
 
   useEffect(() => bottom.current?.scrollIntoView?.({ behavior: "smooth" }), [turns]);
 
@@ -86,7 +149,9 @@ export function App() {
       }
       patchLast((a) => (a.status === "streaming" ? { ...a, status: "done" } : a));
     } catch (err) {
-      if (!ctl.signal.aborted) patchLast((a) => ({ ...a, status: "error", error: (err as Error).message }));
+      if (!ctl.signal.aborted && !expired(err)) {
+        patchLast((a) => ({ ...a, status: "error", error: (err as Error).message }));
+      }
     } finally {
       setBusy(false);
     }
@@ -94,28 +159,83 @@ export function App() {
 
   const empty = workspaces !== null && workspaces.length === 0;
 
+  function selectWorkspace(id: string) {
+    setWorkspaceId(id);
+    setSources(null);
+    setSourcesError(null);
+    setTurns([]);
+  }
+
+  async function create(name: string) {
+    try {
+      const ws = await createWorkspace(name);
+      setWorkspaces((list) => [...(list ?? []), ws]);
+      selectWorkspace(ws.id);
+    } catch (e) {
+      if (!expired(e)) throw e;
+    }
+  }
+
+  async function add(ref: string) {
+    try {
+      await addSource(workspaceId, ref);
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      if (!expired(e)) throw e;
+    }
+  }
+
+  async function remove(source: SourceProgress) {
+    if (!window.confirm(`Remove "${source.title || source.youtube_ref}" from this workspace?`)) return;
+    try {
+      await removeSource(workspaceId, source.id);
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      if (!expired(e)) setSourcesError((e as Error).message);
+    }
+  }
+
+  async function logout() {
+    try {
+      await signOut();
+    } catch (e) {
+      if (!expired(e)) return setLoadError((e as Error).message);
+    }
+    onSignedOut();
+  }
+
   return (
     <div className="mx-auto flex h-screen max-w-3xl flex-col gap-4 p-4 text-slate-900">
       <header className="flex items-center justify-between gap-4">
         <h1 className="text-xl font-semibold">Tubelore</h1>
-        {workspaces && workspaces.length > 0 && (
-          <select
-            aria-label="Workspace"
-            value={workspaceId}
-            onChange={(e) => {
-              setWorkspaceId(e.target.value);
-              setTurns([]);
-            }}
-            disabled={busy}
-            className="rounded border border-slate-300 bg-white px-2 py-1"
+        <div className="flex items-center gap-3">
+          {workspaces && workspaces.length > 0 && (
+            <select
+              aria-label="Workspace"
+              value={workspaceId}
+              onChange={(e) => selectWorkspace(e.target.value)}
+              disabled={busy}
+              className="rounded border border-slate-300 bg-white px-2 py-1"
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} ({w.videos_indexed} videos)
+                </option>
+              ))}
+            </select>
+          )}
+          <span className="flex flex-col text-right text-xs leading-tight text-slate-600">
+            <span className="font-medium text-slate-800">{user.name}</span>
+            <span>{user.email}</span>
+          </span>
+          <button
+            type="button"
+            onClick={logout}
+            className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
           >
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name} ({w.videos_indexed} videos)
-              </option>
-            ))}
-          </select>
-        )}
+            Sign out
+          </button>
+        </div>
       </header>
 
       {loadError && <p role="alert" className="rounded bg-red-50 p-3 text-red-700">{loadError}</p>}
@@ -123,19 +243,35 @@ export function App() {
       {workspaceId && (sources || sourcesError) && (
         <details className="rounded border border-slate-200 bg-white px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium text-slate-700">Sources</summary>
-          <div className="mt-2">
+          <div className="mt-2 space-y-3">
             {sourcesError ? (
               <p className="text-sm text-red-700">{sourcesError}</p>
             ) : (
-              <SourcesPanel sources={sources!} />
+              <SourcesPanel sources={sources!} onRemove={remove} />
             )}
+            <AddForm
+              label="Channel, playlist or video"
+              submitLabel="Add source"
+              placeholder="Channel URL, @handle, playlist or video URL"
+              onSubmit={add}
+            />
           </div>
         </details>
       )}
-      {empty && (
-        <p className="rounded bg-amber-50 p-3 text-amber-800">
-          No workspaces yet. Run <code className="font-mono">tubelore-worker</code> to index a channel.
-        </p>
+      {empty ? (
+        <div className="space-y-2 rounded bg-amber-50 p-3 text-amber-800">
+          <p>No workspaces yet. Create one to start adding sources.</p>
+          <AddForm label="Workspace name" submitLabel="Create workspace" maxLength={80} onSubmit={create} />
+        </div>
+      ) : (
+        workspaces !== null && (
+          <details className="rounded border border-slate-200 bg-white px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium text-slate-700">New workspace</summary>
+            <div className="mt-2">
+              <AddForm label="Workspace name" submitLabel="Create workspace" maxLength={80} onSubmit={create} />
+            </div>
+          </details>
+        )
       )}
 
       <main className="flex-1 space-y-4 overflow-y-auto">
