@@ -13,6 +13,15 @@ export interface Config {
   dailyMessageLimit: number;
   /** 64 hex chars (32 bytes); null disables bring-your-own-key. */
   byokEncryptionKey: string | null;
+  /** Null when none of the TELEGRAM_* variables is set: the bot is disabled. */
+  telegram: TelegramConfig | null;
+}
+
+export interface TelegramConfig {
+  botToken: string;
+  /** Without the leading @. */
+  botUsername: string;
+  webhookSecret: string;
 }
 
 const REQUIRED = [
@@ -39,6 +48,29 @@ function parseByokKey(raw: string | undefined): string | null {
   return raw;
 }
 
+const TELEGRAM_VARS = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME", "TELEGRAM_WEBHOOK_SECRET"] as const;
+
+// Error messages never include the values: they are secrets.
+function parseTelegram(env: NodeJS.ProcessEnv): TelegramConfig | null {
+  const set = TELEGRAM_VARS.filter((k) => env[k]);
+  if (set.length === 0) return null;
+  const missing = TELEGRAM_VARS.filter((k) => !env[k]);
+  if (missing.length > 0) {
+    throw new Error(
+      `Telegram needs all of TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and TELEGRAM_WEBHOOK_SECRET, or none; missing: ${missing.join(", ")}`,
+    );
+  }
+  const botToken = env.TELEGRAM_BOT_TOKEN!;
+  const botUsername = env.TELEGRAM_BOT_USERNAME!;
+  const webhookSecret = env.TELEGRAM_WEBHOOK_SECRET!;
+  if (!/^\d+:[A-Za-z0-9_-]+$/.test(botToken)) throw new Error("TELEGRAM_BOT_TOKEN is not a valid bot token");
+  if (!/^[A-Za-z0-9_]{1,64}$/.test(botUsername)) throw new Error("TELEGRAM_BOT_USERNAME must be the bot username without @");
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) {
+    throw new Error("TELEGRAM_WEBHOOK_SECRET must be 1-256 characters of A-Z, a-z, 0-9, _ and -");
+  }
+  return { botToken, botUsername, webhookSecret };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing = REQUIRED.filter((k) => !env[k]);
   if (missing.length > 0) throw new Error(`Missing required env: ${missing.join(", ")}`);
@@ -55,5 +87,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     googleClientSecret: env.GOOGLE_CLIENT_SECRET!,
     dailyMessageLimit: parseDailyLimit(env.DAILY_MESSAGE_LIMIT),
     byokEncryptionKey: parseByokKey(env.BYOK_ENCRYPTION_KEY),
+    telegram: parseTelegram(env),
   };
 }
