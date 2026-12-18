@@ -242,9 +242,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
 
   return (
     <div className="mx-auto flex h-screen max-w-3xl flex-col gap-4 p-4 text-slate-900">
-      <header className="flex items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h1 className="text-xl font-semibold">Tubelore</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {workspaces && workspaces.length > 0 && (
             <select
               aria-label="Workspace"
@@ -260,7 +260,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
               ))}
             </select>
           )}
-          {usage && <span className="text-xs text-slate-600">{usageLabel(usage)}</span>}
+          {usage && <span className="whitespace-nowrap text-xs text-slate-600">{usageLabel(usage)}</span>}
           <span className="flex flex-col text-right text-xs leading-tight text-slate-600">
             <span className="font-medium text-slate-800">{user.name}</span>
             <span>{user.email}</span>
@@ -268,14 +268,14 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
+            className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
           >
             Settings
           </button>
           <button
             type="button"
             onClick={logout}
-            className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
+            className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
           >
             Sign out
           </button>
