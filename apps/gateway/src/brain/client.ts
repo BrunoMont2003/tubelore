@@ -7,6 +7,8 @@ export interface BrainRequest {
   model?: string;
   /** The user's own provider key (BYOK); set together with `model`. */
   api_key?: string;
+  /** Multi-step tool-calling answer; omitted for a standard question. */
+  mode?: "deep";
 }
 
 export type CheckKeyError = "invalid_key" | "invalid_model" | "provider_error";
@@ -45,6 +47,8 @@ function toAnswerEvent(event: string, raw: string): AnswerEvent | null {
   switch (event) {
     case "token":
       return { type: "token", text: String(payload.text ?? "") };
+    case "step":
+      return { type: "step", tool: String(payload.tool ?? ""), input: String(payload.input ?? "") };
     case "citation":
       return { type: "citation", citation: payload as Citation };
     case "done":

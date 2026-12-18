@@ -9,6 +9,8 @@ export function serializeEvent(e: AnswerEvent): string {
   switch (e.type) {
     case "token":
       return frame("token", { text: e.text });
+    case "step":
+      return frame("step", { tool: e.tool, input: e.input });
     case "citation":
       return frame("citation", e.citation);
     case "done":

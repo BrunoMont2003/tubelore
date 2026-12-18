@@ -36,6 +36,7 @@ const HELP =
   "I answer questions about the videos in your TubeLore workspace. Just send me a question.\n\n" +
   "/workspace - choose the workspace I answer from\n" +
   "/new - start a new conversation\n" +
+  "/deep <question> — deeper answer for multi-step questions (uses 3 questions)\n" +
   "/help - show this message";
 const SORRY = "Sorry, I could not answer that. Please try again.";
 
@@ -425,6 +426,66 @@ describe("answering", () => {
     const t = setup({ script: [token("same"), { advance: 1500 }, token("!"), done] });
     await t.run(textUpdate("q"));
     expect(t.api.edits().map((e) => e.text)).toEqual(["same!"]);
+    expect(t.logs).toEqual([]);
+  });
+});
+
+describe("/deep", () => {
+  const USAGE =
+    "Usage: /deep <question>. Deep mode searches several times for questions that compare videos or periods. It uses 3 of your daily questions.";
+
+  it("answers with brain mode deep, costs 3, and stores the question without the command", async () => {
+    const t = setup();
+    await t.run(textUpdate("/deep compare 2020 and 2021"));
+    const request = t.brain.answer.mock.calls[0]![0];
+    expect(request.mode).toBe("deep");
+    expect(request.messages.at(-1)).toEqual({ role: "user", content: "compare 2020 and 2021" });
+    expect(t.quota.usage.counts.get(`${USER.id}|2026-12-17`)).toBe(3);
+    expect(t.api.edits().at(-1)?.text).toBe("Hello");
+    expect(t.repo.messages.get(t.repo.conversations[0]!.id)![0]).toEqual({ role: "user", content: "compare 2020 and 2021" });
+  });
+
+  it("a plain question stays standard: no mode, cost 1", async () => {
+    const t = setup();
+    await t.run(textUpdate("hello"));
+    expect(t.brain.answer.mock.calls[0]![0]).not.toHaveProperty("mode");
+    expect(t.quota.usage.counts.get(`${USER.id}|2026-12-17`)).toBe(1);
+  });
+
+  it("/deep alone replies with the usage text; nothing reaches the brain or the quota", async () => {
+    const t = setup();
+    await t.run(textUpdate("/deep"));
+    await t.run(textUpdate("/deep   "));
+    expect(t.sentTexts()).toEqual([USAGE, USAGE]);
+    expect(t.brain.answer).not.toHaveBeenCalled();
+    expect(t.quota.usage.consumeMessage).not.toHaveBeenCalled();
+  });
+
+  it("unlinked asks to link first; no workspace hints at /workspace", async () => {
+    const u = setup({ linked: false });
+    await u.run(textUpdate("/deep q"));
+    expect(u.sentTexts()).toEqual([LINK_FIRST]);
+    const n = setup({ workspaceId: null });
+    await n.run(textUpdate("/deep q"));
+    expect(n.sentTexts()).toEqual(["Choose a workspace first with /workspace."]);
+    expect(n.brain.answer).not.toHaveBeenCalled();
+  });
+
+  it("with 2 questions left edits the placeholder with the deep text and the settings hint; counter unchanged", async () => {
+    const t = setup();
+    t.quota.usage.counts.set(`${USER.id}|2026-12-17`, 18);
+    await t.run(textUpdate("/deep q"));
+    expect(t.api.edits().at(-1)?.text).toBe(
+      `A deep question uses 3 of your daily questions and you have 2 left. Ask a normal question or add your own key in Settings. Add your own key in Settings at ${APP_URL}.`,
+    );
+    expect(t.quota.usage.counts.get(`${USER.id}|2026-12-17`)).toBe(18);
+    expect(t.brain.answer).not.toHaveBeenCalled();
+  });
+
+  it("ignores step events: only the final answer is shown", async () => {
+    const t = setup({ script: [{ type: "step", tool: "search", input: "q" }, token("Done"), done] });
+    await t.run(textUpdate("/deep q"));
+    expect(t.api.edits().map((e) => e.text)).toEqual(["Done"]);
     expect(t.logs).toEqual([]);
   });
 });
