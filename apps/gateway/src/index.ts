@@ -14,7 +14,7 @@ import { createTelegramService } from "./telegram/service.js";
 import { createPgUsageRepository } from "./usage.js";
 
 const config = loadConfig();
-const repo = createPgRepository(config.databaseUrl);
+const repo = createPgRepository(config.databaseUrl, { syncIntervalHours: config.syncIntervalHours });
 const usage = createPgUsageRepository(config.databaseUrl);
 const authPool = new pg.Pool({ connectionString: config.databaseUrl, max: 5 });
 const auth = betterAuthGateway(

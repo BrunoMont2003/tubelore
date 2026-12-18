@@ -11,6 +11,8 @@ export interface Config {
   googleClientSecret: string;
   /** Free questions per user and UTC day on the owner's LLM key. */
   dailyMessageLimit: number;
+  /** Hours between automatic source checks; mirrors the worker's SYNC_INTERVAL_HOURS. */
+  syncIntervalHours: number;
   /** 64 hex chars (32 bytes); null disables bring-your-own-key. */
   byokEncryptionKey: string | null;
   /** Null when none of the TELEGRAM_* variables is set: the bot is disabled. */
@@ -39,6 +41,13 @@ function parseDailyLimit(raw: string | undefined): number {
   if (raw === undefined || raw === "") return 20;
   const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(n) || n < 1 || n > MAX_INT32) throw new Error("DAILY_MESSAGE_LIMIT must be a positive integer");
+  return n;
+}
+
+function parseSyncInterval(raw: string | undefined): number {
+  if (raw === undefined || raw === "") return 24;
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_INT32) throw new Error("SYNC_INTERVAL_HOURS must be a positive integer");
   return n;
 }
 
@@ -86,6 +95,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     googleClientId: env.GOOGLE_CLIENT_ID!,
     googleClientSecret: env.GOOGLE_CLIENT_SECRET!,
     dailyMessageLimit: parseDailyLimit(env.DAILY_MESSAGE_LIMIT),
+    syncIntervalHours: parseSyncInterval(env.SYNC_INTERVAL_HOURS),
     byokEncryptionKey: parseByokKey(env.BYOK_ENCRYPTION_KEY),
     telegram: parseTelegram(env),
   };

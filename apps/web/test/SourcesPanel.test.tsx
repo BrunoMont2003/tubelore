@@ -16,6 +16,8 @@ function source(over: Partial<SourceProgress> = {}): SourceProgress {
     videos_failed: 1,
     videos_no_captions: 1,
     skipped_videos: 0,
+    videos_waiting_budget: 0,
+    next_sync_at: "2026-12-14T16:00:00.000Z",
     ...over,
   };
 }
@@ -79,5 +81,38 @@ describe("SourcesPanel", () => {
     unmount();
     render(<SourcesPanel sources={[source({ skipped_videos: 0 })]} />);
     expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
+  });
+
+  describe("sync status", () => {
+    const now = () => new Date("2026-12-13T17:00:00.000Z");
+
+    it("shows when the source was checked and when the next check is due", () => {
+      render(<SourcesPanel sources={[source()]} now={now} />);
+      expect(screen.getByText("Checked 1 hour ago · next check in 23 hours")).toBeInTheDocument();
+    });
+
+    it("says it is waiting for the first check when never synced", () => {
+      render(<SourcesPanel sources={[source({ last_synced_at: null, next_sync_at: null })]} now={now} />);
+      expect(screen.getByText("Waiting for the first check")).toBeInTheDocument();
+      expect(screen.queryByText(/Checked/)).not.toBeInTheDocument();
+    });
+
+    it("shows only the last check when no next check is scheduled", () => {
+      render(<SourcesPanel sources={[source({ kind: "video", next_sync_at: null })]} now={now} />);
+      expect(screen.getByText("Checked 1 hour ago")).toBeInTheDocument();
+    });
+
+    it("shows how many videos wait for next month's transcript budget", () => {
+      render(<SourcesPanel sources={[source({ videos_waiting_budget: 5 })]} now={now} />);
+      expect(screen.getByText("5 videos waiting for next month's transcript budget")).toBeInTheDocument();
+    });
+
+    it("uses the singular for one waiting video and shows nothing for zero", () => {
+      const { unmount } = render(<SourcesPanel sources={[source({ videos_waiting_budget: 1 })]} now={now} />);
+      expect(screen.getByText("1 video waiting for next month's transcript budget")).toBeInTheDocument();
+      unmount();
+      render(<SourcesPanel sources={[source({ videos_waiting_budget: 0 })]} now={now} />);
+      expect(screen.queryByText(/waiting for next month/)).not.toBeInTheDocument();
+    });
   });
 });

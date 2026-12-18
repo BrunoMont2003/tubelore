@@ -1,3 +1,4 @@
+import { formatRelative } from "../lib/time";
 import type { SourceProgress } from "../lib/types";
 
 /** Percent of a source's videos in a final state (indexed, or no captions to index). */
@@ -14,12 +15,21 @@ function details(s: SourceProgress): string[] {
   return out;
 }
 
+function syncStatus(s: SourceProgress, now: Date): string {
+  if (!s.last_synced_at) return "Waiting for the first check";
+  const checked = `Checked ${formatRelative(s.last_synced_at, now)}`;
+  return s.next_sync_at ? `${checked} · next check ${formatRelative(s.next_sync_at, now)}` : checked;
+}
+
 export function SourcesPanel({
   sources,
   onRemove,
+  now = () => new Date(),
 }: {
   sources: SourceProgress[];
   onRemove?: (source: SourceProgress) => void;
+  /** Injectable clock for relative times. */
+  now?: () => Date;
 }) {
   if (sources.length === 0) return <p className="text-sm text-slate-500">No sources in this workspace yet.</p>;
 
@@ -57,6 +67,13 @@ export function SourcesPanel({
             >
               <div className="h-full bg-indigo-600" style={{ width: `${pct}%` }} />
             </div>
+            <p className="mt-0.5 text-xs text-slate-500">{syncStatus(s, now())}</p>
+            {(s.videos_waiting_budget ?? 0) > 0 && (
+              <p className="mt-0.5 text-xs text-amber-700">
+                {s.videos_waiting_budget} {s.videos_waiting_budget === 1 ? "video" : "videos"} waiting for next month's
+                transcript budget
+              </p>
+            )}
             {(s.skipped_videos ?? 0) > 0 && (
               <p className="mt-0.5 text-xs text-amber-700">
                 {s.skipped_videos} {s.skipped_videos === 1 ? "video" : "videos"} skipped (video limit reached)

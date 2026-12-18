@@ -54,6 +54,19 @@ describe("loadConfig", () => {
     });
   }
 
+  it("defaults SYNC_INTERVAL_HOURS to 24 and reads an override", () => {
+    expect(loadConfig(BASE).syncIntervalHours).toBe(24);
+    expect(loadConfig({ ...BASE, SYNC_INTERVAL_HOURS: "6" }).syncIntervalHours).toBe(6);
+  });
+
+  for (const bad of ["0", "-1", "1.5", "abc", "12h"]) {
+    it(`rejects SYNC_INTERVAL_HOURS=${bad}`, () => {
+      expect(() => loadConfig({ ...BASE, SYNC_INTERVAL_HOURS: bad })).toThrow(
+        "SYNC_INTERVAL_HOURS must be a positive integer",
+      );
+    });
+  }
+
   it("accepts a 64-hex BYOK_ENCRYPTION_KEY", () => {
     const key = "aB".repeat(32);
     expect(loadConfig({ ...BASE, BYOK_ENCRYPTION_KEY: key }).byokEncryptionKey).toBe(key);

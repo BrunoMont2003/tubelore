@@ -26,6 +26,8 @@ function source(over: Record<string, unknown> = {}) {
     videos_failed: 0,
     videos_no_captions: 0,
     skipped_videos: 0,
+    videos_waiting_budget: 0,
+    next_sync_at: null,
     ...over,
   };
 }
@@ -109,6 +111,17 @@ describe("session", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeInTheDocument();
     expect(bodyOf("POST /v1/auth/sign-out")).toEqual({});
+  });
+
+  it("keeps the usage text and header buttons on one line each", async () => {
+    signedIn();
+    routes["GET /v1/me/usage"] = () =>
+      json(200, { day: "2026-12-18", used: 0, limit: 50, resets_at: "2026-12-19T00:00:00.000Z", byok: null });
+    render(<App />);
+    const usage = await screen.findByText("50 of 50 free questions left today");
+    expect(usage).toHaveClass("whitespace-nowrap");
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveClass("whitespace-nowrap");
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveClass("whitespace-nowrap");
   });
 
   it("returns to sign-in when a later request answers 401", async () => {

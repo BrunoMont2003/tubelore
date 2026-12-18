@@ -21,6 +21,10 @@ export interface SourceProgress {
   videos_no_captions: number;
   /** Videos left out by the owner's video limit at the last sync. */
   skipped_videos: number;
+  /** Pending videos paused until next month by the worker's paid-transcript budget. */
+  videos_waiting_budget: number;
+  /** Next scheduled check; null for video sources, when sync is off, or before the first sync. */
+  next_sync_at: string | null;
 }
 
 /** Every method is scoped to `ownerId`: workspaces the caller does not own behave as if they did not exist. */
@@ -41,18 +45,37 @@ export interface WorkspaceRepository {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYNC_SOURCE = "sync_source";
+/** `last_error` the worker sets when it requeues an ingest job because the monthly budget is spent. */
+const BUDGET_REACHED = "monthly transcript budget reached";
 
-export function createPgRepository(databaseUrl: string): WorkspaceRepository & { close(): Promise<void> } {
+export interface RepositoryOptions {
+  /** Same meaning as the worker's SYNC_INTERVAL_HOURS. */
+  syncIntervalHours?: number;
+}
+
+export function createPgRepository(
+  databaseUrl: string,
+  options: RepositoryOptions = {},
+): WorkspaceRepository & { close(): Promise<void> } {
+  const syncIntervalHours = options.syncIntervalHours ?? 24;
   const sql = postgres(databaseUrl, { max: 5 });
 
   const progress = (db: postgres.Sql, where: postgres.PendingQuery<postgres.Row[]>) =>
     db<SourceProgress[]>`
       select s.id, s.kind, s.youtube_ref, s.title, s.last_synced_at, s.skipped_videos,
+             case when s.kind <> 'video' and s.sync_enabled and s.last_synced_at is not null
+                  then s.last_synced_at + make_interval(hours => ${syncIntervalHours}::int) end as next_sync_at,
              count(v.id)::int as videos_total,
              count(v.id) filter (where v.state = 'indexed')::int as videos_indexed,
              count(v.id) filter (where v.state in ('pending', 'captions', 'cleaned'))::int as videos_pending,
              count(v.id) filter (where v.state = 'failed')::int as videos_failed,
-             count(v.id) filter (where v.state = 'no_captions')::int as videos_no_captions
+             count(v.id) filter (where v.state = 'no_captions')::int as videos_no_captions,
+             count(v.id) filter (
+               where v.state = 'pending' and exists (
+                 select 1 from jobs j
+                 where j.kind = 'ingest_video' and j.state = 'queued'
+                   and j.last_error = ${BUDGET_REACHED} and j.payload ->> 'video_id' = v.id::text)
+             )::int as videos_waiting_budget
       from sources s
       left join source_videos sv on sv.source_id = s.id
       left join videos v on v.id = sv.video_id
