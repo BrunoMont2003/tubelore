@@ -67,6 +67,40 @@ describe("createBrainClient", () => {
     ]);
   });
 
+  it("maps step events with the tool and its input", async () => {
+    const client = createBrainClient({
+      baseUrl: "http://brain",
+      token: "t",
+      fetch: async () =>
+        sseResponse([
+          'event: step\ndata: {"tool":"search","input":"inflation 2021"}\n\n',
+          'event: step\ndata: {"tool":"list_videos","input":""}\n\n',
+          'event: token\ndata: {"text":"x"}\n\n',
+        ]),
+    });
+    expect(await collect(await client.answer(request))).toEqual([
+      { type: "step", tool: "search", input: "inflation 2021" },
+      { type: "step", tool: "list_videos", input: "" },
+      { type: "token", text: "x" },
+    ]);
+  });
+
+  it("sends mode deep to the brain only when the request has it", async () => {
+    const bodies: unknown[] = [];
+    const client = createBrainClient({
+      baseUrl: "http://brain",
+      token: "t",
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(init!.body as string));
+        return sseResponse([]);
+      },
+    });
+    await collect(await client.answer(request));
+    await collect(await client.answer({ ...request, mode: "deep" }));
+    expect(bodies[0]).not.toHaveProperty("mode");
+    expect(bodies[1]).toEqual({ ...request, mode: "deep" });
+  });
+
   it("maps a brain error event", async () => {
     const client = createBrainClient({
       baseUrl: "http://brain",

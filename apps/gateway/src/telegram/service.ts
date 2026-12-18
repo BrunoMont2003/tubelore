@@ -65,7 +65,10 @@ const HELP =
   "I answer questions about the videos in your TubeLore workspace. Just send me a question.\n\n" +
   "/workspace - choose the workspace I answer from\n" +
   "/new - start a new conversation\n" +
+  "/deep <question> — deeper answer for multi-step questions (uses 3 questions)\n" +
   "/help - show this message";
+const DEEP_USAGE =
+  "Usage: /deep <question>. Deep mode searches several times for questions that compare videos or periods. It uses 3 of your daily questions.";
 const SORRY = "Sorry, I could not answer that. Please try again.";
 const NEEDS_WORKSPACE = "Choose a workspace first with /workspace.";
 const INVALID_LINK = "This link is invalid or has expired. Create a new one in Settings.";
@@ -186,12 +189,12 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
     await reply(ctx.chat.id, link ? "I can only answer text questions." : linkFirst);
   });
 
-  bot.on("message:text", async (ctx) => {
-    const chatId = ctx.chat.id;
-    const text = ctx.message.text;
-    if (text.startsWith("/")) return void (await reply(chatId, (await repo.findLink(ctx.from.id)) ? HELP : linkFirst));
-    const link = await repo.findLink(ctx.from.id);
+  /** Shared by plain questions and `/deep`: checks, placeholder, then the detached streaming answer. */
+  async function ask(ctx: Context, text: string, deep: boolean) {
+    const chatId = ctx.chat!.id;
+    const link = await repo.findLink(ctx.from!.id);
     if (!link) return void (await reply(chatId, linkFirst));
+    if (deep && text === "") return void (await reply(chatId, DEEP_USAGE));
     if (inflight.has(chatId)) return void (await reply(chatId, "Still answering your previous question…"));
     if (!link.workspaceId) return void (await reply(chatId, NEEDS_WORKSPACE));
     if (text.length > MAX_QUESTION_CHARS) {
@@ -209,13 +212,21 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
       inflight.delete(chatId);
       throw err;
     }
-    const job: Promise<void> = answer(chatId, link.userId, link.workspaceId, text, placeholder.message_id)
+    const job: Promise<void> = answer(chatId, link.userId, link.workspaceId, text, placeholder.message_id, deep)
       .catch((err) => log("answer failed", err))
       .finally(() => {
         inflight.delete(chatId);
         detached.delete(job);
       });
     detached.add(job);
+  }
+
+  bot.command("deep", (ctx) => ask(ctx, ctx.match.trim(), true));
+
+  bot.on("message:text", async (ctx) => {
+    const text = ctx.message.text;
+    if (text.startsWith("/")) return void (await reply(ctx.chat.id, (await repo.findLink(ctx.from.id)) ? HELP : linkFirst));
+    await ask(ctx, text, false);
   });
 
   /** Edits, treating "message is not modified" (and any other edit failure while streaming) as non-fatal. */
@@ -242,7 +253,7 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
     }
   };
 
-  async function answer(chatId: number, userId: string, workspaceId: string, question: string, messageId: number) {
+  async function answer(chatId: number, userId: string, workspaceId: string, question: string, messageId: number, deep: boolean) {
     const upstream = new AbortController();
     let shown = "…";
     let lastEditAt = clock.now();
@@ -262,6 +273,7 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
         workspaceId,
         [...history.map((m) => ({ role: m.role, content: m.content.slice(0, MAX_QUESTION_CHARS) })), { role: "user", content: question }],
         upstream.signal,
+        { deep },
       );
       if (!result.ok) return await fail(failureText(result));
 

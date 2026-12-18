@@ -164,6 +164,31 @@ describe("POST /v1/workspaces/:id/messages validation", () => {
   });
 });
 
+describe("step events on POST /v1/workspaces/:id/messages", () => {
+  it("forwards brain step events to the web SSE stream in order", async () => {
+    const brain = createBrainClient({
+      baseUrl: "http://brain:9000",
+      token: "t",
+      fetch: async () =>
+        new Response(
+          enc.encode(
+            'event: step\ndata: {"tool":"search","input":"q 1"}\n\n' +
+              'event: step\ndata: {"tool":"read_video","input":"abc"}\n\n' +
+              'event: token\ndata: {"text":"Hi"}\n\n',
+          ),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        ),
+    });
+    const app = createApp({ ...quotaDeps(), auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
+    const res = await post(app, WS, { messages: [{ role: "user", content: "what?" }] });
+    expect(await res.text()).toBe(
+      'event: step\ndata: {"tool":"search","input":"q 1"}\n\n' +
+        'event: step\ndata: {"tool":"read_video","input":"abc"}\n\n' +
+        'event: token\ndata: {"text":"Hi"}\n\n',
+    );
+  });
+});
+
 describe("POST /v1/workspaces/:id/messages proxy", () => {
   const brainSse =
     'event: token\ndata: {"text":"Hi "}\n\n' +

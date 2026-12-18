@@ -88,6 +88,22 @@ describe.skipIf(!url)("quota counters and own keys on the real schema", () => {
     );
   });
 
+  it("a deep question costs 3 only while messages + 3 <= limit; a refusal leaves the counter unchanged", async () => {
+    const user = await newUser("deep");
+    expect(await usage.consumeMessage(user, D1, 5, 3)).toEqual({ allowed: true, used: 3, limit: 5 });
+    expect(await usage.consumeMessage(user, D1, 5, 3)).toEqual({ allowed: false, used: 3, limit: 5 });
+    expect(await count(user, D1)).toBe(3);
+    expect(await usage.consumeMessage(user, D1, 5, 1)).toEqual({ allowed: true, used: 4, limit: 5 });
+    expect(await usage.consumeMessage(user, D1, 5, 3)).toEqual({ allowed: false, used: 4, limit: 5 });
+    expect(await count(user, D1)).toBe(4);
+  });
+
+  it("a deep question with a limit below its cost refuses and creates no counter row", async () => {
+    const user = await newUser("deep-low");
+    expect(await usage.consumeMessage(user, D1, 2, 3)).toEqual({ allowed: false, used: 0, limit: 2 });
+    expect(await count(user, D1)).toBeNull();
+  });
+
   describe("own API key", () => {
     const input = (provider: "groq" | "openai", model: string, hint: string) => ({
       provider, model, encrypted_key: `enc-${hint}`, key_hint: hint,

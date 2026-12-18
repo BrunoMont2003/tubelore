@@ -1,13 +1,18 @@
 """Brain service: hybrid retrieval + streamed, citation-verified answers.
 
-`POST /v1/answer` takes `{workspace_id, messages: [{role, content}], model?, api_key?}` and
+`POST /v1/answer` takes `{workspace_id, messages: [{role, content}], model?, api_key?, mode?}` and
 requires `Authorization: Bearer <BRAIN_INTERNAL_TOKEN>` (401 otherwise). `api_key` is a user's own
 provider key (BYOK): when present it must be non-empty and `model` is required (422 otherwise),
 and the answer uses a client built with that key, never the owner's. A request `model` starting
 with `cli:` is rejected with 422 (CLI harnesses are only reachable via `LLM_MODEL` and evals).
+`mode` is `"standard"` (default) or `"deep"` (anything else: 422). Deep mode lets the model call
+search / list_videos / read_video tools (see `agent.py`) before the usual cited answer; it falls
+back to standard when the client cannot call tools or the first tool call fails.
 The response is
 `text/event-stream` with these events (JSON data):
 
+- `step`:     `{"tool": "search"|"list_videos"|"read_video", "input": str}` — deep mode only, sent
+              before each tool runs; `input` is the query, the youtube_id or "".
 - `token`:    `{"text": str}` — answer text; verified citations appear inline as `[n]`.
 - `citation`: `{"n": int, "video_youtube_id": str, "title": str|null, "quote": str,
               "start_s": int, "url": str}` — sent once, before the first `[n]` that uses it.
@@ -42,7 +47,8 @@ from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
 from tubelore_core.embeddings import check_embedding_model, make_embedder
 
-from tubelore_brain.answer import NO_ANSWER_TEXT, stream_answer
+from tubelore_brain.agent import DeepGather, sum_usage
+from tubelore_brain.answer import no_answer_text, stream_answer
 from tubelore_brain.llm import LiteLLMClient, LLMClient, LLMConfigError, make_llm_client
 from tubelore_brain.retrieval import hybrid_search
 
@@ -121,6 +127,7 @@ class AnswerRequest(BaseModel):
     messages: list[Message] = Field(min_length=1)
     model: str | None = None
     api_key: SecretStr | None = None
+    mode: Literal["standard", "deep"] = "standard"
 
 
 class CheckKeyRequest(BaseModel):
@@ -252,17 +259,40 @@ def create_app(
 
         async def events() -> AsyncIterator[dict[str, str]]:
             try:
-                chunks = await asyncio.to_thread(
-                    retrieve, state, body.workspace_id, last_user.content
-                )
+                chunks = None
+                tool_usage = None
+                if body.mode == "deep":
+                    gather = DeepGather(
+                        llm=llm_client,
+                        model=model,
+                        pool=state.pool,
+                        embedder=state.embedder,
+                        workspace_id=body.workspace_id,
+                        history=history,
+                    )
+                    async for step in gather.steps():
+                        yield _sse("step", step)
+                    if not gather.fell_back:
+                        tool_usage = gather.usage
+                        # Nothing gathered (no tool call, empty results, step limit): the standard
+                        # path below answers on the last question.
+                        chunks = gather.chunks or None
+                if chunks is None:
+                    chunks = await asyncio.to_thread(
+                        retrieve, state, body.workspace_id, last_user.content
+                    )
                 if not chunks:
-                    yield _sse("token", {"text": NO_ANSWER_TEXT})
-                    yield _sse("done", {"dropped_citations": 0, "retrieved": 0, "usage": None})
+                    yield _sse("token", {"text": no_answer_text(last_user.content)})
+                    yield _sse(
+                        "done", {"dropped_citations": 0, "retrieved": 0, "usage": tool_usage}
+                    )
                     return
                 answer = stream_answer(
                     llm_client, model, chunks, history, max_tokens=state.settings.llm_max_tokens
                 )
                 async for event, data in answer:
+                    if event == "done" and tool_usage:
+                        data = {**data, "usage": sum_usage(tool_usage, data["usage"])}
                     yield _sse(event, data)
             except Exception as e:
                 if user_key:  # a traceback could carry the key; log the redacted text only

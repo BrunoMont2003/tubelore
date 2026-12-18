@@ -12,9 +12,14 @@ export type AnswerFailure =
 
 export type AnswerResult = { ok: true; events: AsyncIterable<AnswerEvent> } | ({ ok: false } & AnswerFailure);
 
+export interface AnswerOptions {
+  /** Multi-step answer: costs `DEEP_COST` daily questions unless the user has an own key. */
+  deep?: boolean;
+}
+
 export interface AnswerService {
   /** Ownership, then own key or daily quota, then the brain stream. Channel-agnostic: callers deliver the events. */
-  answer(userId: string, workspaceId: string, messages: ChatMessage[], signal?: AbortSignal): Promise<AnswerResult>;
+  answer(userId: string, workspaceId: string, messages: ChatMessage[], signal?: AbortSignal, options?: AnswerOptions): Promise<AnswerResult>;
 }
 
 export interface AnswerServiceDeps {
@@ -28,20 +33,23 @@ export interface AnswerServiceDeps {
   now?: () => Date;
 }
 
+/** Daily questions one deep answer uses. */
+export const DEEP_COST = 3;
+
 export const utcDay = (now: Date) => now.toISOString().slice(0, 10);
 export const nextUtcMidnight = (now: Date) =>
   new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
 
 export function createAnswerService({ repo, brain, usage, dailyLimit, cipher, now = () => new Date() }: AnswerServiceDeps): AnswerService {
   return {
-    async answer(userId, workspaceId, messages, signal) {
+    async answer(userId, workspaceId, messages, signal, { deep = false } = {}) {
       if (!(await repo.workspaceExists(userId, workspaceId))) {
         return { ok: false, status: 404, body: { error: "workspace_not_found", message: "Workspace not found" } };
       }
 
       // Own key: forwarded to the brain and never counted. Otherwise count against today's free questions
       // (a brain failure below does not refund).
-      const request: BrainRequest = { workspace_id: workspaceId, messages };
+      const request: BrainRequest = { workspace_id: workspaceId, messages, ...(deep ? { mode: "deep" as const } : {}) };
       const own = cipher ? await usage.getApiKey(userId) : null;
       if (own && cipher) {
         try {
@@ -56,14 +64,16 @@ export function createAnswerService({ repo, brain, usage, dailyLimit, cipher, no
         }
       } else {
         const at = now();
-        const taken = await usage.consumeMessage(userId, utcDay(at), dailyLimit);
+        const taken = await usage.consumeMessage(userId, utcDay(at), dailyLimit, deep ? DEEP_COST : 1);
         if (!taken.allowed) {
           return {
             ok: false,
             status: 429,
             body: {
               error: "quota_exceeded",
-              message: `You have used your ${taken.limit} free questions for today. Add your own API key to keep asking.`,
+              message: deep
+                ? `A deep question uses ${DEEP_COST} of your daily questions and you have ${Math.max(taken.limit - taken.used, 0)} left. Ask a normal question or add your own key in Settings.`
+                : `You have used your ${taken.limit} free questions for today. Add your own API key to keep asking.`,
               limit: taken.limit,
               used: taken.used,
               resets_at: nextUtcMidnight(at),

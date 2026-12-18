@@ -93,6 +93,8 @@ for a user with `workspace create "Name" --owner you@example.com`.
 ## Quotas and own API keys
 
 - Each user gets **20 questions per day** (UTC) on the owner's key (`DAILY_MESSAGE_LIMIT`).
+  A deep question (web "Deep" toggle or Telegram `/deep`) uses 3 of them and is refused when
+  fewer than 3 are left.
   A user who saves their own key (Groq, OpenAI, Anthropic or Google Gemini, in Settings) has
   **no limit** and their questions use that key. Own keys need `BYOK_ENCRYPTION_KEY`; without it
   the settings form is hidden and quotas still work.
@@ -127,7 +129,8 @@ not enabled.
    single-use token that expires in 10 minutes.
 
 The bot works in **private chats only**. Commands: `/workspace` (switch workspace), `/new`
-(start a new conversation; the bot remembers the last 6 turns) and `/help`. Answers count
+(start a new conversation; the bot remembers the last 6 turns), `/deep <question>` (deep
+mode for multi-step questions; uses 3 questions) and `/help`. Answers count
 against the same daily quota as the web, or use the user's own key. A gateway restart drops
 answers in progress ([ADR-017](04-decisions.md)).
 

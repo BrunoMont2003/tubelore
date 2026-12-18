@@ -23,6 +23,7 @@ __all__ = [
     "MarkerParser",
     "NO_ANSWER_TEXT",
     "build_messages",
+    "no_answer_text",
     "stream_answer",
 ]
 
@@ -30,9 +31,27 @@ __all__ = [
 MAX_MARKER_LEN = 600
 
 # Recorded in eval reports; bump on every SYSTEM_PROMPT change so numbers stay comparable.
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
+NO_ANSWER_TEXT_ES = "No encontré información sobre esto en este workspace."
+
+_SPANISH_WORDS = frozenset(
+    "que qué por porque cómo como cuál cual dónde el la los las del es son una un para con "
+    "sobre dijo".split()
+)
+_ENGLISH_WORDS = frozenset("the what why how is are does did about of and".split())
+_SPANISH_CHARS = frozenset("¿¡ñáéíóú")
+
+
+def no_answer_text(question: str) -> str:
+    """`NO_ANSWER_TEXT` in the question's language (Spanish or English, by word/character cues)."""
+    text = question.lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    spanish = sum(w in _SPANISH_WORDS for w in words) + any(c in _SPANISH_CHARS for c in text)
+    english = sum(w in _ENGLISH_WORDS for w in words)
+    return NO_ANSWER_TEXT_ES if spanish and english < spanish else NO_ANSWER_TEXT
+
 
 SYSTEM_PROMPT = """\
 You answer questions about YouTube videos using ONLY the numbered context chunks below.
@@ -49,6 +68,9 @@ to support a claim with two passages, write two markers. Never write timestamps 
 is in another language: translate what the videos say instead of copying words or phrases \
 from them, and keep names of people, places, brands and titles as they are. The quote stays \
 in the chunk's original language, exactly as written there.
+- Start directly with the answer. Never open with phrases about the context such as \
+'According to the context provided' or 'Según el contexto proporcionado', and never mention \
+'the context' or 'the chunks': talk about what the videos say.
 - If the context does not contain the answer, say so clearly instead of guessing.
 
 Context:

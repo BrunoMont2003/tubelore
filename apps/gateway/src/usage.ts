@@ -18,8 +18,8 @@ export interface StoredApiKey extends ApiKeyInput {
 
 /** Daily question counters and per-user own keys. Every method is scoped to one user id. */
 export interface UsageRepository {
-  /** Counts one question for `day` (UTC, YYYY-MM-DD) only while below the limit, atomically. */
-  consumeMessage(userId: string, day: string, defaultLimit: number): Promise<QuotaStatus & { allowed: boolean }>;
+  /** Counts `cost` questions (default 1) for `day` (UTC, YYYY-MM-DD) only while `messages + cost <= limit`, atomically. */
+  consumeMessage(userId: string, day: string, defaultLimit: number, cost?: number): Promise<QuotaStatus & { allowed: boolean }>;
   usage(userId: string, day: string, defaultLimit: number): Promise<QuotaStatus>;
   getApiKey(userId: string): Promise<StoredApiKey | null>;
   saveApiKey(userId: string, key: ApiKeyInput): Promise<StoredApiKey>;
@@ -54,14 +54,14 @@ export function createPgUsageRepository(databaseUrl: string): UsageRepository & 
   };
 
   return {
-    async consumeMessage(userId, day, defaultLimit) {
+    async consumeMessage(userId, day, defaultLimit, cost = 1) {
       // One statement: the conflict branch re-checks the limit under the row lock, so concurrent calls cannot overshoot.
       const rows = await sql<{ used: number; limit: number }[]>`
         with lim as (select coalesce((select daily_messages from user_limits where user_id = ${userId}), ${defaultLimit}) as v)
         insert into daily_usage as d (user_id, day, messages)
-        select ${userId}, ${day}::date, 1 from lim where lim.v >= 1
-        on conflict (user_id, day) do update set messages = d.messages + 1
-          where d.messages < (select v from lim)
+        select ${userId}, ${day}::date, ${cost}::int from lim where lim.v >= ${cost}::int
+        on conflict (user_id, day) do update set messages = d.messages + ${cost}::int
+          where d.messages + ${cost}::int <= (select v from lim)
         returning d.messages as used, (select v from lim) as "limit"`;
       if (rows[0]) return { allowed: true, used: rows[0].used, limit: rows[0].limit };
       return { allowed: false, ...(await status(userId, day, defaultLimit)) };

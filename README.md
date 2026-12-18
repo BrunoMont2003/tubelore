@@ -55,12 +55,13 @@ uv run tubelore-worker invite add you@example.com
 uv run tubelore-worker workspace assign <WORKSPACE_ID> you@example.com
 ```
 
-Quotas: each user gets 20 questions a day and 300 new videos; saving an own API key (Groq,
+Quotas: each user gets 20 questions a day (a deep question, for multi-step questions, uses 3)
+and 300 new videos; saving an own API key (Groq,
 OpenAI, Anthropic or Gemini) removes the question limit. Inspect or change limits with
 `tubelore-worker quota show|set` ([details](docs/06-deploy.md#quotas-and-own-api-keys)).
 
 Telegram: users link their account from Settings → Connect Telegram and then ask questions
-in a private chat with the bot (`/workspace`, `/new`, `/help`); setup is in the
+in a private chat with the bot (`/workspace`, `/new`, `/deep <question>`, `/help`); setup is in the
 [deploy docs](docs/06-deploy.md#telegram-bot).
 
 Auto-sync: the worker on the VM checks every channel and playlist once a day and indexes new

@@ -4,7 +4,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { webAdapter } from "./adapters/web.js";
 import type { AuthGateway } from "./auth.js";
-import { createAnswerService, nextUtcMidnight, utcDay } from "./answer.js";
+import { DEEP_COST, createAnswerService, nextUtcMidnight, utcDay } from "./answer.js";
 import { BrainUnavailableError, type BrainClient } from "./brain/client.js";
 import { byokUnavailable, listProviders, parseApiKeyInput } from "./byok.js";
 import type { KeyCipher } from "./crypto.js";
@@ -109,7 +109,7 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
       cipher ? usage.getApiKey(c.var.user.id) : null,
     ]);
     const byok = key ? { provider: key.provider, model: key.model, key_hint: key.key_hint } : null;
-    return c.json({ day, used: status.used, limit: status.limit, resets_at: nextUtcMidnight(at), byok });
+    return c.json({ day, used: status.used, limit: status.limit, resets_at: nextUtcMidnight(at), byok, deep_cost: DEEP_COST });
   });
 
   const publicKey = (k: { provider: string; model: string; key_hint: string; updated_at: string }) => ({
@@ -246,7 +246,7 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
 
     const upstream = new AbortController();
-    const result = await answers.answer(c.var.user.id, c.req.param("id"), parsed.messages, upstream.signal);
+    const result = await answers.answer(c.var.user.id, c.req.param("id"), parsed.messages, upstream.signal, { deep: parsed.deep });
     if (!result.ok) return c.json(result.body, result.status);
     const answer = result.events;
 

@@ -23,7 +23,7 @@ Market research, product scope, architecture, decisions.
 - [x] Auth, workspaces, sources (channels/playlists/videos), quotas, BYOK.
 - [x] Telegram adapter: account linking via deep link, workspace switching, streamed replies.
 - [x] Auto-sync of new uploads (daily, worker on the VM with a monthly transcript budget).
-- [ ] Agentic mode for multi-hop questions.
+- [x] Agentic mode for multi-hop questions (opt-in deep mode, ADR-019).
 - **Exit:** 10 real users; owner cost ≤ US$5/month.
 - **Interview story:** webhooks, auth, third-party integration, decoupled adapters.
 
