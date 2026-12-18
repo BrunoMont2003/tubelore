@@ -20,9 +20,10 @@ Market research, product scope, architecture, decisions.
 
 ## Phase 2 — Multi-tenant + Telegram (target: 2–3 weeks)
 
-- Auth, workspaces, sources (channels/playlists/videos), quotas, BYOK.
-- Telegram adapter: account linking via deep link, workspace switching, streamed replies.
-- Auto-sync of new uploads; agentic mode for multi-hop questions.
+- [x] Auth, workspaces, sources (channels/playlists/videos), quotas, BYOK.
+- [x] Telegram adapter: account linking via deep link, workspace switching, streamed replies.
+- [x] Auto-sync of new uploads (daily, worker on the VM with a monthly transcript budget).
+- [ ] Agentic mode for multi-hop questions.
 - **Exit:** 10 real users; owner cost ≤ US$5/month.
 - **Interview story:** webhooks, auth, third-party integration, decoupled adapters.
 

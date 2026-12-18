@@ -43,6 +43,7 @@ LLM provider key:
 | `BETTER_AUTH_URL` | `CORS_ORIGIN` | public URL of the app; the Google redirect URI is `<url>/v1/auth/callback/google` |
 | `DAILY_MESSAGE_LIMIT` | `20` | questions per user per day on the owner's key (gateway) |
 | `MAX_VIDEOS_PER_USER` | `300` | new videos per user; videos already indexed are free (worker) |
+| `TRANSCRIPT_MONTHLY_LIMIT`, `SYNC_INTERVAL_HOURS`, `SYNC_CHECK_SECONDS` | `100`, `24`, `600` | paid transcripts per month, hours between source checks, seconds between scheduler runs (worker; the gateway also reads the interval). See [Ingestion worker](docs/06-deploy.md#ingestion-worker) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` | — | optional, all three or none; enables the Telegram bot (gateway). Username without `@`; secret from `openssl rand -hex 32`. See [Telegram bot](docs/06-deploy.md#telegram-bot) |
 | `BYOK_ENCRYPTION_KEY` | — | optional, 64 hex chars (`openssl rand -hex 32`); enables users' own API keys. Don't change it once keys are stored |
 
@@ -61,6 +62,10 @@ OpenAI, Anthropic or Gemini) removes the question limit. Inspect or change limit
 Telegram: users link their account from Settings → Connect Telegram and then ask questions
 in a private chat with the bot (`/workspace`, `/new`, `/help`); setup is in the
 [deploy docs](docs/06-deploy.md#telegram-bot).
+
+Auto-sync: the worker on the VM checks every channel and playlist once a day and indexes new
+uploads, with captions from Supadata under a monthly budget; see the
+[deploy docs](docs/06-deploy.md#ingestion-worker).
 
 `LLM_MODEL` examples:
 

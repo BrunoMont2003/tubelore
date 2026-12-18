@@ -131,6 +131,59 @@ The bot works in **private chats only**. Commands: `/workspace` (switch workspac
 against the same daily quota as the web, or use the user's own key. A gateway restart drops
 answers in progress ([ADR-017](04-decisions.md)).
 
+## Ingestion worker
+
+The worker indexes new sources and checks every channel and playlist once a day for new
+uploads. It runs on the VM, behind the `worker` compose profile: captions come from
+[Supadata](https://supadata.ai) (`TRANSCRIPT_PROVIDER=supadata` is set by the compose file;
+`SUPADATA_API_KEY` goes in `.env`) because YouTube blocks them from cloud IPs, while listing
+and metadata use yt-dlp, which works from the VM ([ADR-018](04-decisions.md)).
+
+Enable it with the pull deployer: set `PROFILES=tunnel,worker` in `/etc/default/tubelore-deploy`
+and restart the service (or wait for the next timer tick, which re-reads the file):
+
+```bash
+sudo systemctl restart tubelore-deploy.service
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRANSCRIPT_MONTHLY_LIMIT` | `100` | Supadata requests per UTC month; `0` disables paid transcripts |
+| `SYNC_INTERVAL_HOURS` | `24` | a source is checked again when its last check is older than this (also read by the gateway) |
+| `SYNC_CHECK_SECONDS` | `600` | how often the worker looks for sources that are due |
+
+Supadata's free tier is 100 requests a month; the limit keeps the worker from going past it.
+Listing a channel is free, only new videos spend a request. Already indexed videos are never
+fetched again.
+
+Check the budget from the VM (pin the deployed image as in "Invite users"):
+
+```bash
+export TUBELORE_IMAGES=ghcr.io/<owner>/tubelore TUBELORE_TAG=sha-$(git rev-parse HEAD)
+$COMPOSE run --rm worker tubelore-worker budget
+# transcripts this month	<used> / <limit>
+# paused videos	<n>
+```
+
+When the budget is spent, new videos are not fetched: they stay pending and the Sources panel
+shows how many are waiting for next month's budget. They resume by themselves on the first day
+of the next UTC month. Questions about already indexed videos keep working.
+
+Run only one worker against the production database. The budget limit is enforced per
+process: a second worker (for example one on a local Mac) shares the monthly `transcript_usage`
+counter but applies its own `TRANSCRIPT_MONTHLY_LIMIT`, so together they can go past the
+limit you intended, and two schedulers can queue duplicate jobs for the same source.
+
+A video that fails (for example, the provider keeps answering with an error) is not retried
+automatically, neither by the daily check nor by a manual sync: retrying every day would keep
+spending Supadata requests on it. Once the cause is fixed, requeue the failed videos of a
+workspace by hand (pin the image as above):
+
+```bash
+$COMPOSE run --rm worker tubelore-worker retry <workspace-id>
+# requeued <n> jobs
+```
+
 ## Run
 
 ```bash
@@ -191,10 +244,10 @@ $COMPOSE --profile worker up -d worker          # keeps ingesting and syncing in
 $COMPOSE run --rm worker tubelore-worker status <WORKSPACE_ID>
 ```
 
-YouTube rate limits cloud IPs more aggressively than home connections. Captions are safe with
-`TRANSCRIPT_PROVIDER=supadata`; channel listing and video metadata still go through yt-dlp, so
-if the worker logs `429` cooldowns, run the worker from a home machine instead (same image,
-`DATABASE_URL` pointing at the VM through an SSH tunnel).
+YouTube rate limits cloud IPs more aggressively than home connections. With the VM worker
+([Ingestion worker](#ingestion-worker)) captions come from Supadata; channel listing and video
+metadata still go through yt-dlp, so if the worker logs `429` cooldowns, run the worker from a
+home machine instead (same image, `DATABASE_URL` pointing at the VM through an SSH tunnel).
 
 ## Update and back up
 

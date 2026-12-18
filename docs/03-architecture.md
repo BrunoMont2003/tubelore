@@ -91,9 +91,17 @@ Adding WhatsApp later = one new adapter + one webhook route. Zero changes in the
 Each video moves through a state machine (`pending → captions → cleaned → indexed | failed`),
 so jobs are idempotent and resumable.
 
-**Why the worker runs on a residential IP:** YouTube blocks caption requests from cloud
-provider IPs. The worker *pulls* jobs from Postgres (`SELECT ... FOR UPDATE SKIP LOCKED`), so
-it can run on a home machine at zero cost. A rotating residential proxy is the paid fallback.
+**Where the worker runs:** YouTube blocks caption requests from cloud provider IPs, but
+listing and metadata through yt-dlp work from the VM. In production the worker runs on the VM
+and gets captions from Supadata (ADR-018); the original home-machine setup (ADR-006) still
+works because the worker *pulls* jobs from Postgres (`SELECT ... FOR UPDATE SKIP LOCKED`).
+
+**Scheduler and budget:** `tubelore-worker run` also enqueues `sync_source` jobs for sources
+whose `last_synced_at` is older than `SYNC_INTERVAL_HOURS`, checking every `SYNC_CHECK_SECONDS`
+(deduped against queued or running jobs). Each Supadata request first reserves one unit in
+`transcript_usage` for the current UTC month, only while under `TRANSCRIPT_MONTHLY_LIMIT`; when
+the budget is spent the `ingest_video` job is requeued for the next month and the video stays
+`pending`. yt-dlp is never counted.
 
 ## Query pipeline (brain)
 
@@ -145,6 +153,7 @@ link_tokens(token_hash PK, user_id, provider[telegram], expires_at) -- SHA-256 o
 api_keys(user_id, provider, model, encrypted_key, key_hint)     -- BYOK
 daily_usage(user_id, day, messages)                             -- questions per UTC day
 user_limits(user_id, daily_messages, max_videos)                -- NULL = env default
+transcript_usage(month, provider, requests)                     -- paid transcript requests per UTC month
 jobs(...)                                                       -- Postgres queue
 ```
 

@@ -34,6 +34,7 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 
 ## ADR-006: Pull-based ingestion worker on a residential IP
 
+- **Status:** superseded for production by [ADR-018](#adr-018-ingestion-worker-on-the-vm-with-supadata-and-a-monthly-budget); the text below is kept as written.
 - **Why:** YouTube blocks caption fetching from cloud IPs. A worker that pulls jobs can run
   on a home machine for US$0. Paid fallback: rotating residential proxy, or a hosted
   transcript API.
@@ -155,3 +156,24 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   middleware (Telegram re-sends the update and the user gets duplicate answers); an external
   queue (extra infrastructure for ten users).
 - **Consequence:** a gateway restart drops in-flight answers; the user asks again.
+
+## ADR-018: Ingestion worker on the VM with Supadata and a monthly budget
+
+- **Context:** production ran no worker: every video was ingested from the owner's Mac, so a
+  source added from the web stayed queued. ADR-006 put the worker on a home machine because
+  YouTube blocks captions from cloud IPs.
+- **Evidence:** from the VM, the yt-dlp flat listing of a channel works (543 videos in 7.4 s),
+  while captions from cloud IPs are still blocked (ADR-006). Only caption fetching needs a
+  workaround.
+- **Decision:** the worker runs on the VM (`worker` compose profile, restarted automatically)
+  with `TRANSCRIPT_PROVIDER=supadata` for captions and local embeddings. Listing and metadata
+  stay on yt-dlp (free). New uploads are found by a daily sync inside the worker loop: it
+  checks for due sources every `SYNC_CHECK_SECONDS` and syncs those not checked for
+  `SYNC_INTERVAL_HOURS`, so there is no cron container. Supadata calls are capped by
+  `TRANSCRIPT_MONTHLY_LIMIT` (default 100), counted per UTC month in `transcript_usage`.
+- **Cost:** Supadata's free tier is 100 requests a month; the budget stops the worker from
+  spending past it. Infra stays at $0.
+- **Consequence:** once the budget is spent, new videos wait (`pending`, paused) until the next
+  month; yt-dlp work and answering are not affected. Raising the limit is a paid decision.
+- **Rejected:** a cron container (a second moving part for one loop); keeping the worker on a
+  home machine (not always on); a residential proxy (monthly cost).

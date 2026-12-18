@@ -201,6 +201,63 @@ def test_worker_reads_the_env_file_for_video_limit():
     assert config("--profile", "worker")["worker"]["env_file"]
 
 
+SYNC_ENV = ("TRANSCRIPT_MONTHLY_LIMIT", "SYNC_INTERVAL_HOURS", "SYNC_CHECK_SECONDS")
+
+
+@needs_compose
+def test_worker_stays_behind_the_worker_profile():
+    assert "worker" not in config()
+    assert "worker" in config("--profile", "worker")
+
+
+@needs_compose
+def test_worker_restarts_and_keeps_command():
+    worker = config("--profile", "worker")["worker"]
+    assert worker["restart"] == "unless-stopped"
+    assert worker["command"] == ["tubelore-worker", "run", "--delay", "5"]
+
+
+@needs_compose
+def test_worker_uses_supadata_with_budget_and_sync_defaults():
+    env = {k: v for k, v in ENV.items() if k not in SYNC_ENV}
+    worker = config("--profile", "worker", env=env)["worker"]["environment"]
+    assert worker["TRANSCRIPT_PROVIDER"] == "supadata"
+    assert worker["TRANSCRIPT_MONTHLY_LIMIT"] == "100"
+    assert worker["SYNC_INTERVAL_HOURS"] == "24"
+    assert worker["SYNC_CHECK_SECONDS"] == "600"
+
+
+@needs_compose
+def test_worker_budget_and_sync_env_can_be_overridden():
+    env = {
+        **ENV,
+        "TRANSCRIPT_MONTHLY_LIMIT": "0",
+        "SYNC_INTERVAL_HOURS": "12",
+        "SYNC_CHECK_SECONDS": "60",
+        "TRANSCRIPT_PROVIDER": "ytdlp",
+    }
+    worker = config("--profile", "worker", env=env)["worker"]["environment"]
+    assert worker["TRANSCRIPT_MONTHLY_LIMIT"] == "0"
+    assert worker["SYNC_INTERVAL_HOURS"] == "12"
+    assert worker["SYNC_CHECK_SECONDS"] == "60"
+    assert worker["TRANSCRIPT_PROVIDER"] == "supadata"
+
+
+@needs_compose
+def test_gateway_gets_sync_interval():
+    env = {k: v for k, v in ENV.items() if k != "SYNC_INTERVAL_HOURS"}
+    assert config(env=env)["gateway"]["environment"]["SYNC_INTERVAL_HOURS"] == "24"
+    gateway = config(env={**ENV, "SYNC_INTERVAL_HOURS": "6"})["gateway"]["environment"]
+    assert gateway["SYNC_INTERVAL_HOURS"] == "6"
+
+
+@needs_compose
+def test_brain_does_not_get_worker_env():
+    brain = config()["brain"]["environment"]
+    assert not set(SYNC_ENV) & set(brain)
+    assert "TRANSCRIPT_PROVIDER" not in brain
+
+
 def test_caddyfile_has_no_basic_auth():
     text = (INFRA / "Caddyfile").read_text()
     assert "basic_auth" not in text
