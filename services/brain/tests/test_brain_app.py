@@ -125,7 +125,9 @@ async def test_history_included_and_model_override(pool, embedder, seeded):
 async def test_empty_workspace_answers_without_llm(pool, embedder, seed):
     llm = FakeLLM(["x"])
     async with make_client(pool, embedder, llm) as client:
-        r = await client.post("/v1/answer", json=body_for(seed([])), headers=AUTH)
+        r = await client.post(
+            "/v1/answer", json=body_for(seed([]), "why is it indexed?"), headers=AUTH
+        )
     events = parse_sse(r.text)
     assert [e for e, _ in events] == ["token", "done"]
     assert "no information" in events[0][1]["text"]
