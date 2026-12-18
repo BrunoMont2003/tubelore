@@ -105,19 +105,28 @@ the budget is spent the `ingest_video` job is requeued for the next month and th
 
 ## Query pipeline (brain)
 
-1. **Rewrite** — turn the latest message + history into a standalone query (cheap model).
-2. **Hybrid retrieve** — pgvector cosine top-k + Postgres full-text top-k, restricted to the
-   workspace's videos, fused with Reciprocal Rank Fusion.
-3. **Rerank (optional)** — LLM or cross-encoder rerank of top ~30 → top 8.
-4. **Generate** — the model answers using only the provided chunks and must cite as
+1. **Hybrid retrieve** — the latest user message is the query: pgvector cosine top-k +
+   Postgres full-text top-k, restricted to the workspace's videos, fused with Reciprocal Rank
+   Fusion (top 8 of a pool of 30). No query rewrite or rerank yet; both are open ideas, to be
+   added only if evals show they help.
+2. **Generate** — the model answers using only the provided chunks and must cite as
    `[[chunk_id: "exact quote"]]`.
-5. **Verify citations** — fuzzy-match each quote against the chunk's caption segments; on
+3. **Verify citations** — fuzzy-match each quote against the chunk's caption segments; on
    match, snap to that segment's `start` second; on miss, drop the citation and log it.
-6. **Stream** — tokens and verified citations as SSE events.
+4. **Stream** — tokens and verified citations as SSE events. If retrieval finds nothing, the
+   brain answers "I found no information about this in this workspace." in English or Spanish,
+   following the question.
 
-Agentic mode (Phase 2): the same steps exposed as tools (`search`, `read_video`,
-`list_videos`) in a LangGraph loop for multi-hop questions ("how did their opinion change
-between 2023 and 2026?").
+Deep mode (`mode: "deep"`, ADR-019) is for multi-step questions ("how did their opinion
+change between 2023 and 2026?"). A hand-written loop gives the model three tools over the
+workspace: `search(query)` (the hybrid retrieval above), `list_videos()` (indexed videos,
+newest first) and `read_video(youtube_id, start_s)` (a video's chunks in order). It allows at
+most 4 tool-calling steps and emits a `step` event before each tool runs. Every chunk the
+tools return joins one numbered list, and the final answer is generated and verified over
+that list exactly as in steps 2–4. Models without tool calling (`cli:*`) or a failing first
+tool call fall back to the standard pipeline, and so does a loop that gathers nothing (no tool
+call, empty results, step limit): the standard retrieval on the last question answers, with
+the loop's token usage still counted.
 
 ## Telegram adapter
 
@@ -172,8 +181,8 @@ query time through `source_videos`.
   outside the DB), never returned by the API or logged; only the last 4 characters are shown.
   The brain refuses `cli:` models in requests, so a caller cannot spend the owner's CLI
   subscription.
-- Per-user daily question quotas enforced in the gateway before any LLM call; the video cap is
-  enforced by the worker at sync.
+- Per-user daily question quotas enforced in the gateway before any LLM call (a deep question
+  costs 3); the video cap is enforced by the worker at sync.
 
 ## Repository layout (planned)
 
@@ -181,7 +190,7 @@ query time through `source_videos`.
 tubelore/
   apps/web/            React + TS
   apps/gateway/        Node + TS (Hono, grammY)
-  services/brain/      Python (FastAPI, LiteLLM, LangGraph)
+  services/brain/      Python (FastAPI, LiteLLM)
   services/worker/     Python (yt-dlp, ingestion)
   packages/contracts/  OpenAPI spec → generated TS types + Pydantic models
   evals/               golden datasets + runners

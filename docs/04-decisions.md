@@ -102,7 +102,8 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 - **Why:** chunking, hybrid search, RRF and citation verification are written by hand so they
   can be explained line by line in an interview. LangGraph is used only for the agentic loop
   and conversation checkpoints, where it adds real value.
-- **Status:** proposed — revisit after Phase 1 if the plain pipeline is enough.
+- **Status:** amended 2026-12-18 — the plain pipeline was enough for Phase 1, and the agentic
+  loop is hand-written too (ADR-019). LangGraph is not used.
 
 ## ADR-015: Local embeddinggemma beats OpenAI embeddings on our multilingual eval
 
@@ -177,3 +178,22 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   month; yt-dlp work and answering are not affected. Raising the limit is a paid decision.
 - **Rejected:** a cron container (a second moving part for one loop); keeping the worker on a
   home machine (not always on); a residential proxy (monthly cost).
+
+## ADR-019: Deep mode is an explicit, hand-written tool loop
+
+- **Context:** some questions need several searches (compare periods, follow one video, list
+  what a channel covers). Each extra step is an extra LLM call on the owner's free tier.
+- **Decision:** deep mode is opt-in per question ("Deep" toggle on the web, `/deep <question>`
+  in Telegram) and costs 3 daily questions; own keys are never counted. The brain runs a
+  ~150-line loop over LiteLLM tool calling with `search`, `list_videos` and `read_video`, at
+  most 4 steps, then reuses the standard generation and citation verification over the chunks
+  the tools gathered. Supersedes the LangGraph part of ADR-014.
+- **Why:** predictable cost (the user chooses when to spend more), no new dependency, and the
+  loop can be explained line by line. Reusing verification keeps citations as strict as in
+  standard mode.
+- **Consequence:** models without tool calling (`cli:*`) silently fall back to the standard
+  pipeline. A deep question that falls back (no tool calling, or a failing first call) still
+  uses 3 questions. A deep answer is slower (one non-streamed call per step before tokens flow).
+- **Rejected:** an automatic router (one more LLM call on every question and wrong guesses);
+  always-deep (3–5x the tokens; breaks the free tier at 10 users); LangGraph (abstraction and
+  a dependency for one bounded loop).
