@@ -23,12 +23,12 @@ export function fakeUsage(): FakeUsage {
     counts,
     limits,
     keys,
-    consumeMessage: vi.fn(async (user, day, defaultLimit) => {
+    consumeMessage: vi.fn(async (user, day, defaultLimit, cost = 1) => {
       const limit = limits.get(user) ?? defaultLimit;
       const used = counts.get(id(user, day)) ?? 0;
-      if (used >= limit) return { allowed: false, used, limit };
-      counts.set(id(user, day), used + 1);
-      return { allowed: true, used: used + 1, limit };
+      if (used + cost > limit) return { allowed: false, used, limit };
+      counts.set(id(user, day), used + cost);
+      return { allowed: true, used: used + cost, limit };
     }),
     usage: vi.fn(async (user, day, defaultLimit) => ({
       used: counts.get(id(user, day)) ?? 0,

@@ -124,6 +124,84 @@ describe("daily quota on POST /v1/workspaces/:id/messages", () => {
   });
 });
 
+describe("deep questions", () => {
+  const DEEP = { ...QUESTION, deep: true };
+  const key = `${USER.id}|${DAY}`;
+
+  it("costs 3, sends mode deep to the brain and counts nothing extra", async () => {
+    const { app, quota, brain } = build();
+    const res = await ask(app, WS, DEEP);
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(quota.usage.counts.get(key)).toBe(3);
+    expect(brain.answer.mock.calls[0]![0]).toEqual({ workspace_id: WS, messages: QUESTION.messages, mode: "deep" });
+  });
+
+  it("with 2 left answers 429 with the deep text; counter unchanged and brain not called", async () => {
+    const quota = quotaDeps({ dailyLimit: 20 });
+    quota.usage.counts.set(key, 18);
+    const { app, brain } = build({ quota });
+    const res = await ask(app, WS, DEEP);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({
+      error: "quota_exceeded",
+      message:
+        "A deep question uses 3 of your daily questions and you have 2 left. Ask a normal question or add your own key in Settings.",
+      limit: 20,
+      used: 18,
+      resets_at: "2026-12-18T00:00:00.000Z",
+    });
+    expect(quota.usage.counts.get(key)).toBe(18);
+    expect(brain.answer).not.toHaveBeenCalled();
+  });
+
+  it("a standard question still costs 1 and keeps its 429 text with 2 left", async () => {
+    const quota = quotaDeps({ dailyLimit: 20 });
+    quota.usage.counts.set(key, 18);
+    const { app } = build({ quota });
+    await (await ask(app)).text();
+    expect(quota.usage.counts.get(key)).toBe(19);
+    quota.usage.counts.set(key, 20);
+    const res = await ask(app);
+    expect(res.status).toBe(429);
+    expect((await res.json()).message).toBe("You have used your 20 free questions for today. Add your own API key to keep asking.");
+  });
+
+  it("deep: false behaves like a standard question and sends no mode", async () => {
+    const { app, quota, brain } = build();
+    await (await ask(app, WS, { ...QUESTION, deep: false })).text();
+    expect(quota.usage.counts.get(key)).toBe(1);
+    expect(brain.answer.mock.calls[0]![0]).not.toHaveProperty("mode");
+  });
+
+  it("with an own key never counts, even deep over the limit, and still sends mode deep", async () => {
+    const quota = quotaDeps({ dailyLimit: 1 });
+    quota.usage.keys.set(USER.id, {
+      provider: "groq",
+      model: "groq/qwen/qwen3.8-27b",
+      encrypted_key: quota.cipher!.encrypt(KEY),
+      key_hint: "WXYZ",
+      updated_at: "t",
+    });
+    quota.usage.counts.set(key, 5);
+    const { app, brain } = build({ quota });
+    const res = await ask(app, WS, DEEP);
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(brain.answer.mock.calls[0]![0]).toMatchObject({ mode: "deep", api_key: KEY });
+    expect(quota.usage.consumeMessage).not.toHaveBeenCalled();
+    expect(quota.usage.counts.get(key)).toBe(5);
+  });
+
+  it("400 when deep is not a boolean; nothing consumed", async () => {
+    const { app, quota } = build();
+    const res = await ask(app, WS, { ...QUESTION, deep: "yes" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_request", message: "deep must be a boolean" });
+    expect(quota.usage.consumeMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("messages with a stored own key", () => {
   const stored = (quota: ReturnType<typeof quotaDeps>, model = "groq/qwen/qwen3.8-27b") =>
     quota.usage.keys.set(USER.id, {
@@ -199,7 +277,7 @@ describe("GET /v1/me/usage", () => {
     const { app } = build({ quota });
     const res = await send(app, "GET", "/v1/me/usage");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ day: DAY, used: 7, limit: 20, resets_at: "2026-12-18T00:00:00.000Z", byok: null });
+    expect(await res.json()).toEqual({ day: DAY, used: 7, limit: 20, resets_at: "2026-12-18T00:00:00.000Z", byok: null, deep_cost: 3 });
   });
 
   it("uses the per-user limit and shows the own key hint, never the key", async () => {
@@ -216,7 +294,7 @@ describe("GET /v1/me/usage", () => {
     const res = await send(app, "GET", "/v1/me/usage");
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({
-      day: DAY, used: 0, limit: 5, resets_at: "2026-12-18T00:00:00.000Z",
+      day: DAY, used: 0, limit: 5, resets_at: "2026-12-18T00:00:00.000Z", deep_cost: 3,
       byok: { provider: "openai", model: "openai/gpt-6-luna", key_hint: "WXYZ" },
     });
     expect(text).not.toContain(KEY);

@@ -18,12 +18,13 @@ const body = z.object({
     .min(1, "messages must contain at least 1 message")
     .max(MAX_MESSAGES, `messages must contain at most ${MAX_MESSAGES} messages`)
     .refine((m) => m[m.length - 1]?.role === "user", "last message must have role user"),
+  deep: z.boolean({ message: "deep must be a boolean" }).default(false),
 });
 
-export type ParsedMessages = { ok: true; messages: ChatMessage[] } | { ok: false; message: string };
+export type ParsedMessages = { ok: true; messages: ChatMessage[]; deep: boolean } | { ok: false; message: string };
 
 export function parseMessagesBody(input: unknown): ParsedMessages {
   const result = body.safeParse(input);
-  if (result.success) return { ok: true, messages: result.data.messages };
+  if (result.success) return { ok: true, messages: result.data.messages, deep: result.data.deep };
   return { ok: false, message: result.error.issues[0]?.message ?? "invalid request" };
 }
