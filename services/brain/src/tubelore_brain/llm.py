@@ -30,7 +30,7 @@ import shutil
 import signal
 import tempfile
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from tubelore_core.config import Settings
@@ -53,6 +53,22 @@ class RateLimited(LLMError):
 @dataclass(frozen=True)
 class LLMDelta:
     text: str = ""
+    usage: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]  # `{}` when the model sent invalid JSON
+
+
+@dataclass(frozen=True)
+class ToolTurn:
+    """One non-streaming model call made with tools: its text, requested tool calls and usage."""
+
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
     usage: dict[str, Any] | None = None
 
 
@@ -141,6 +157,49 @@ class LiteLLMClient(_Completes):
                     yield LLMDelta(text=text or "", usage=_token_counts(usage) if usage else None)
         except litellm.RateLimitError as e:
             raise RateLimited(str(e)) from e
+
+    async def complete_with_tools(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int | None = None,
+    ) -> ToolTurn:
+        """One non-streaming call with OpenAI-style `tools`. `ClaudeCliClient` has no equivalent."""
+        import litellm
+
+        kwargs: dict[str, Any] = {"model": model, "messages": messages, "tools": tools}
+        if self.api_key:
+            kwargs["api_key"] = self.api_key
+        if self.api_base:
+            kwargs["api_base"] = self.api_base
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        try:
+            response = await litellm.acompletion(**kwargs)
+        except litellm.RateLimitError as e:
+            raise RateLimited(str(e)) from e
+        message = response.choices[0].message
+        calls = []
+        for tc in getattr(message, "tool_calls", None) or []:
+            try:
+                arguments = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+            calls.append(
+                ToolCall(
+                    id=tc.id,
+                    name=tc.function.name,
+                    arguments=arguments if isinstance(arguments, dict) else {},
+                )
+            )
+        usage = getattr(response, "usage", None)
+        return ToolTurn(
+            text=message.content or "",
+            tool_calls=calls,
+            usage=_token_counts(usage) if usage else None,
+        )
 
 
 # --- Claude Code CLI -----------------------------------------------------------------------------

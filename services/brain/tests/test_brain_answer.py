@@ -135,7 +135,7 @@ async def test_kept_text_whitespace_is_unchanged_without_dropped_markers():
 
 
 def test_system_prompt_rules_for_language_and_unsupported_claims():
-    assert PROMPT_VERSION == "v2"
+    assert PROMPT_VERSION == "v3"
     rules = SYSTEM_PROMPT.lower()
     # language of the question, even when the context is in another language; quotes stay verbatim
     assert "even when the context is in another language" in rules
@@ -146,6 +146,10 @@ def test_system_prompt_rules_for_language_and_unsupported_claims():
     assert "every sentence must be supported" not in rules
     assert "one contiguous passage" in rules
     assert "never join separate passages" in rules
+    # v3: no "according to the context" openers
+    assert "start directly with the answer" in rules
+    assert "según el contexto proporcionado" in rules
+    assert "never mention 'the context' or 'the chunks'" in rules
 
 
 async def test_usage_reported_in_done():
