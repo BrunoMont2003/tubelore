@@ -5,7 +5,7 @@ import type { Citation } from "../adapters/types.js";
 import type { AnswerFailure, AnswerService } from "../answer.js";
 import type { WorkspaceRepository } from "../repository.js";
 import type { TelegramApi } from "./api.js";
-import { MAX_MESSAGE_CHARS, buildFinalParts, escapeHtml, splitText } from "./format.js";
+import { MAX_MESSAGE_CHARS, buildFinalParts, htmlParts } from "./format.js";
 import type { TelegramRepository } from "./repository.js";
 
 export interface Clock {
@@ -274,7 +274,7 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
         endTyping();
         text += event.text;
         if (clock.now() - lastEditAt < MIN_EDIT_INTERVAL_MS) continue;
-        const preview = escapeHtml(splitText(text.trim())[0] ?? "");
+        const preview = htmlParts(text.trim())[0] ?? "";
         if (preview === "" || preview === shown) continue;
         if (await safeEdit(chatId, messageId, preview, true)) shown = preview;
         lastEditAt = clock.now();
