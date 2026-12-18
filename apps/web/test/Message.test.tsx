@@ -41,3 +41,28 @@ describe("AssistantMessage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Brain service unavailable");
   });
 });
+
+describe("AssistantMessage steps", () => {
+  const steps = [
+    { tool: "search", input: "tariffs" },
+    { tool: "list_videos", input: "" },
+    { tool: "read_video", input: "abc" },
+  ];
+
+  it("lists a line per step while streaming with no text", () => {
+    render(<AssistantMessage text="" citations={[]} status="streaming" steps={steps} />);
+    expect(screen.getByText("Searching: tariffs")).toBeInTheDocument();
+    expect(screen.getByText("Listing videos")).toBeInTheDocument();
+    expect(screen.getByText("Reading a video")).toBeInTheDocument();
+  });
+
+  it("hides the lines once text arrives", () => {
+    render(<AssistantMessage text="Hi" citations={[]} status="streaming" steps={steps} />);
+    expect(screen.queryByText("Listing videos")).not.toBeInTheDocument();
+  });
+
+  it("renders as before without steps", () => {
+    render(<AssistantMessage text="" citations={[]} status="streaming" />);
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
+  });
+});

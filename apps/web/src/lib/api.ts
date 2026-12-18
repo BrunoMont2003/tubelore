@@ -158,11 +158,12 @@ export async function* streamAnswer(
   workspaceId: string,
   messages: { role: "user" | "assistant"; content: string }[],
   signal?: AbortSignal,
+  options: { deep?: boolean } = {},
 ): AsyncGenerator<AnswerEvent> {
   const res = await fetch(`/v1/workspaces/${encodeURIComponent(workspaceId)}/messages`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify(options.deep ? { messages, deep: true } : { messages }),
     signal,
   });
   if (res.status === 401) throw new UnauthorizedError();
@@ -179,7 +180,8 @@ export async function* streamAnswer(
     } catch {
       continue;
     }
-    if (event === "token") yield { type: "token", text: String(payload.text ?? "") };
+    if (event === "step") yield { type: "step", tool: String(payload.tool ?? ""), input: String(payload.input ?? "") };
+    else if (event === "token") yield { type: "token", text: String(payload.text ?? "") };
     else if (event === "citation") yield { type: "citation", citation: payload };
     else if (event === "done") {
       yield { type: "done", dropped_citations: payload.dropped_citations ?? 0, retrieved: payload.retrieved ?? 0 };

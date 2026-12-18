@@ -41,6 +41,8 @@ export interface Usage {
   limit: number;
   resets_at: string;
   byok: ApiKeyInfo | null;
+  /** Daily questions one Deep answer uses. */
+  deep_cost: number;
 }
 
 export interface SavedApiKey extends ApiKeyInfo {
@@ -63,7 +65,13 @@ export interface Citation {
   url: string;
 }
 
+export interface AnswerStep {
+  tool: string;
+  input: string;
+}
+
 export type AnswerEvent =
+  | ({ type: "step" } & AnswerStep)
   | { type: "token"; text: string }
   | { type: "citation"; citation: Citation }
   | { type: "done"; dropped_citations: number; retrieved: number }
@@ -73,7 +81,7 @@ export type AnswerStatus = "streaming" | "done" | "error";
 
 export type ChatTurn =
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string; citations: Citation[]; status: AnswerStatus; error?: string };
+  | { role: "assistant"; content: string; citations: Citation[]; status: AnswerStatus; error?: string; steps: AnswerStep[] };
 
 export type TelegramStatus =
   | { bot_username: string; linked: false }
