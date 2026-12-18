@@ -5,7 +5,9 @@ import os
 import random
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -39,19 +41,39 @@ _DONE_STATES = (VideoState.INDEXED, VideoState.NO_CAPTIONS)
 DEFAULT_MAX_VIDEOS_PER_USER = 300
 DEFAULT_DAILY_MESSAGES = 20
 UNLIMITED = 2147483647  # int4 max, stored in user_limits to mean "no limit"
+DEFAULT_TRANSCRIPT_MONTHLY_LIMIT = 100
+DEFAULT_SYNC_INTERVAL_HOURS = 24
+DEFAULT_SYNC_CHECK_SECONDS = 600
+BUDGET_PAUSED_ERROR = "monthly transcript budget reached"
 
 
-def _env_int(name: str, default: int) -> int:
+def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
         return default
     try:
         value = int(raw)
     except ValueError:
-        value = -1
-    if value < 0:
-        raise ValueError(f"{name} must be a non-negative integer, got {raw!r}")
+        value = minimum - 1
+    if value < minimum:
+        kind = "a positive" if minimum > 0 else "a non-negative"
+        raise ValueError(f"{name} must be {kind} integer, got {raw!r}")
     return value
+
+
+def transcript_monthly_limit() -> int:
+    """Paid transcript requests allowed per UTC month (env TRANSCRIPT_MONTHLY_LIMIT; 0 = none)."""
+    return _env_int("TRANSCRIPT_MONTHLY_LIMIT", DEFAULT_TRANSCRIPT_MONTHLY_LIMIT)
+
+
+def sync_interval_hours() -> int:
+    """Hours before a channel/playlist is listed again (env SYNC_INTERVAL_HOURS)."""
+    return _env_int("SYNC_INTERVAL_HOURS", DEFAULT_SYNC_INTERVAL_HOURS, minimum=1)
+
+
+def sync_check_seconds() -> int:
+    """Seconds between scheduler checks in `run` (env SYNC_CHECK_SECONDS)."""
+    return _env_int("SYNC_CHECK_SECONDS", DEFAULT_SYNC_CHECK_SECONDS, minimum=1)
 
 
 def default_max_videos() -> int:
@@ -76,6 +98,11 @@ class WorkerConfig:
     cooldown_start_s: float = 600.0  # runner pause after the first consecutive 429
     cooldown_factor: float = 2.0
     cooldown_cap_s: float = 7200.0
+    transcript_monthly_limit: int = DEFAULT_TRANSCRIPT_MONTHLY_LIMIT  # paid providers only
+
+
+class BudgetExhausted(Exception):
+    """This month's paid-transcript budget is spent; the job waits for the next month."""
 
 
 @dataclass
@@ -88,6 +115,7 @@ class Deps:
     sleep: Any = time.sleep
     uniform: Any = random.uniform
     transcripts: Any = None  # TranscriptProvider; None = download YouTube's track via yt-dlp
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)  # injectable for tests
 
     def polite_sleep(self) -> None:
         """Sleep the configured request delay with random jitter (no-op when disabled)."""
@@ -95,6 +123,59 @@ class Deps:
         if cfg.request_delay_s > 0:
             j = cfg.delay_jitter
             self.sleep(cfg.request_delay_s * self.uniform(1 - j, 1 + j))
+
+
+def _month_start(now: datetime) -> datetime:
+    return now.astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def next_month_start(now: datetime) -> datetime:
+    """Day 1 of the next UTC month at 00:05, when a spent paid-transcript budget resets."""
+    first = _month_start(now)
+    following = (
+        first.replace(year=first.year + 1, month=1)
+        if first.month == 12
+        else first.replace(month=first.month + 1)
+    )
+    return following.replace(minute=5)
+
+
+def reserve_transcript(conn: psycopg.Connection, provider: str, limit: int, now: datetime) -> bool:
+    """Atomically count one paid request for the current UTC month while under `limit`.
+
+    One statement, so two workers at the edge cannot both take the last unit.
+    """
+    row = conn.execute(
+        """
+        insert into transcript_usage (month, provider, requests)
+        select %(month)s, %(provider)s, 1 where %(limit)s > 0
+        on conflict (month, provider) do update set requests = transcript_usage.requests + 1
+          where transcript_usage.requests < %(limit)s
+        returning requests
+        """,
+        {"month": _month_start(now).date(), "provider": provider, "limit": limit},
+    ).fetchone()
+    return row is not None
+
+
+def transcripts_used(conn: psycopg.Connection, provider: str, now: datetime) -> int:
+    row = conn.execute(
+        "select requests from transcript_usage where month = %s and provider = %s",
+        (_month_start(now).date(), provider),
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def paused_videos(conn: psycopg.Connection) -> int:
+    """Pending videos whose queued ingest job waits for the next month's budget."""
+    return conn.execute(
+        """
+        select count(distinct v.id) from jobs j
+        join videos v on v.id::text = j.payload ->> 'video_id'
+        where j.kind = %s and j.state = 'queued' and j.last_error = %s and v.state = 'pending'
+        """,
+        (INGEST_VIDEO, BUDGET_PAUSED_ERROR),
+    ).fetchone()[0]
 
 
 def create_workspace(conn: psycopg.Connection, name: str, owner_id: str | None = None) -> str:
@@ -313,6 +394,7 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
         videos = [v for v in listing.videos if keep_listed(v)]
     enqueued = 0
     skipped = 0
+    new_videos = 0
     with conn.transaction():
         remaining = None
         if owner_id:
@@ -344,14 +426,18 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
                     owner_id,
                 ),
             ).fetchone()
-            if created and remaining is not None:
-                remaining -= 1
+            if created:
+                new_videos += 1
+                if remaining is not None:
+                    remaining -= 1
             conn.execute(
                 "insert into source_videos (source_id, video_id) values (%s, %s) "
                 "on conflict do nothing",
                 (source_id, video_id),
             )
-            if state not in _DONE_STATES:
+            # failed videos wait for `tubelore-worker retry`: re-queueing them daily would
+            # keep spending paid transcript credits on videos that keep failing
+            if state not in _DONE_STATES and state != VideoState.FAILED:
                 payload = {"video_id": str(video_id), "youtube_id": v.youtube_id}
                 if _enqueue_unique(conn, INGEST_VIDEO, "video_id", str(video_id), payload):
                     enqueued += 1
@@ -361,6 +447,7 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
             "skipped_videos = %s, last_synced_at = now() where id = %s",
             (listing.title, listing.youtube_id, skipped, source_id),
         )
+    log.info("synced source %s: %d new videos, %d skipped", source_id, new_videos, skipped)
     return enqueued
 
 
@@ -375,6 +462,8 @@ def ingest_video(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     """
     try:
         _ingest(conn, deps, video_id)
+    except BudgetExhausted:
+        raise  # not the video's fault: it stays pending and the runner reschedules the job
     except Exception as e:
         if is_rate_limited(e):
             conn.execute(
@@ -405,6 +494,11 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     if not row:
         raise LookupError(f"video not found: {video_id}")
     youtube_id = row[0]
+    provider = deps.transcripts or YtDlpTranscripts(deps.fetcher, deps.polite_sleep)
+    paid = bool(getattr(provider, "paid", False))
+    limit = cfg.transcript_monthly_limit
+    if paid and transcripts_used(conn, provider.name, deps.now()) >= limit:
+        raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # before any request, paid or not
     deps.polite_sleep()
 
     info = deps.fetcher.fetch_info(youtube_id)
@@ -425,7 +519,8 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         ),
     )
 
-    provider = deps.transcripts or YtDlpTranscripts(deps.fetcher, deps.polite_sleep)
+    if paid and not reserve_transcript(conn, provider.name, limit, deps.now()):
+        raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # another worker took the last unit
     transcript = provider.fetch(info)
     if transcript is None or not transcript.segments:
         # extension point: a Whisper fallback would transcribe here

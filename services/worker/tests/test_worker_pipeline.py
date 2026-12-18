@@ -74,7 +74,7 @@ def test_sync_source_upserts_and_does_not_duplicate_jobs(conn):
     assert (title, yid) == ("Chan", "UCchan") and synced is not None
 
 
-def test_sync_skips_indexed_and_no_captions_but_requeues_failed(conn):
+def test_sync_skips_indexed_and_no_captions_and_failed(conn):
     ws = create_workspace(conn, "Main")
     sid = add_source(conn, ws, SourceRef("playlist", "PL1"))
     listing = Listing("PL1", "List", [ListedVideo(y * 11, y, 100) for y in ("a", "b", "c")])
@@ -84,8 +84,8 @@ def test_sync_skips_indexed_and_no_captions_but_requeues_failed(conn):
     conn.execute("update videos set state='indexed' where youtube_id=%s", ("a" * 11,))
     conn.execute("update videos set state='no_captions' where youtube_id=%s", ("b" * 11,))
     conn.execute("update videos set state='failed' where youtube_id=%s", ("c" * 11,))
-    assert sync_source(conn, deps, sid) == 1
-    assert [p[0]["youtube_id"] for p in ingest_jobs(conn)] == ["c" * 11]
+    assert sync_source(conn, deps, sid) == 0  # failed videos wait for `tubelore-worker retry`
+    assert ingest_jobs(conn) == []
 
 
 def test_sync_single_video_source_needs_no_listing(conn):

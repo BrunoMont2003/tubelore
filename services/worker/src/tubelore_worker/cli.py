@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
@@ -37,7 +38,7 @@ def build_deps() -> Deps:
         fetcher=YtDlpCaptionFetcher(),
         sponsorblock=HttpSponsorBlock(),
         embedder=make_embedder(settings.embedding_model, settings.embedding_dim),
-        config=WorkerConfig(),
+        config=WorkerConfig(transcript_monthly_limit=pipeline.transcript_monthly_limit()),
     )
     deps.transcripts = make_transcript_provider(
         settings.transcript_provider,
@@ -220,8 +221,16 @@ def run(
     cooldown_factor: float = typer.Option(2.0, "--cooldown-factor", min=1, help="Growth per 429."),
     cooldown_cap: float = typer.Option(7200.0, "--cooldown-cap", min=0, help="Max cooldown (s)."),
 ) -> None:
-    """Run the job loop."""
-    deps = build_deps()
+    """Run the job loop, queueing due source syncs on start and every SYNC_CHECK_SECONDS.
+
+    With --once it only processes what is already queued and never schedules syncs.
+    """
+    try:
+        sync_interval = pipeline.sync_interval_hours()
+        sync_check = pipeline.sync_check_seconds()
+        deps = build_deps()
+    except ValueError as e:
+        raise _fail(str(e)) from e
     deps.config.request_delay_s = delay
     deps.config.cooldown_start_s = cooldown
     deps.config.cooldown_factor = cooldown_factor
@@ -239,6 +248,8 @@ def run(
                 max_jobs=max_jobs,
                 kinds=kinds or None,
                 max_cooldowns=max_cooldowns,
+                sync_check_s=None if once else sync_check,
+                sync_interval_h=sync_interval,
             )
         except runner.MaxCooldownsReached as e:
             typer.echo(f"processed {e.processed} jobs")
@@ -248,6 +259,20 @@ def run(
             )
             return
     typer.echo(f"processed {n} jobs")
+
+
+@app.command()
+def budget(ctx: typer.Context) -> None:
+    """Show paid transcripts used this UTC month / TRANSCRIPT_MONTHLY_LIMIT and paused videos."""
+    try:
+        limit = pipeline.transcript_monthly_limit()
+    except ValueError as e:
+        raise _fail(str(e)) from e
+    with connect(ctx.obj) as conn:
+        used = pipeline.transcripts_used(conn, "supadata", datetime.now(UTC))
+        paused = pipeline.paused_videos(conn)
+    typer.echo(f"transcripts this month\t{used} / {limit}")
+    typer.echo(f"paused videos\t{paused}")
 
 
 @app.command()
