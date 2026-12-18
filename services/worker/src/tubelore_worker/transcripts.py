@@ -48,6 +48,7 @@ class YtDlpTranscripts:
 
 
 class SupadataTranscripts:
+    needs_info = False  # works from the video id alone: no yt-dlp per-video extraction
     paid = True  # every request spends a credit: the worker counts it against the monthly budget
     name = "supadata"
     URL = "https://api.supadata.ai/v1/transcript"
@@ -84,6 +85,32 @@ class SupadataTranscripts:
         if not segments:
             return None
         return Transcript(segments, body.get("lang"))
+
+
+class OEmbedClient(Protocol):
+    def title(self, youtube_id: str) -> str | None:
+        """The video's original title, or None when unknown."""
+        ...
+
+
+class HttpOEmbed:
+    """YouTube oEmbed: free, keyless, and works from cloud IPs (unlike yt-dlp extraction)."""
+
+    URL = "https://www.youtube.com/oembed"
+
+    def __init__(self, *, http: httpx.Client | None = None, timeout_s: float = 5):
+        self._http = http or httpx.Client(timeout=timeout_s)
+
+    def title(self, youtube_id: str) -> str | None:
+        params = {"url": f"https://www.youtube.com/watch?v={youtube_id}", "format": "json"}
+        try:
+            resp = self._http.get(self.URL, params=params)
+            if resp.status_code != 200:
+                return None
+            title = resp.json().get("title")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        return title.strip() or None if isinstance(title, str) else None
 
 
 def make_transcript_provider(

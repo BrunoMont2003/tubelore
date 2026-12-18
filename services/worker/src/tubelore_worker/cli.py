@@ -15,7 +15,7 @@ from tubelore_core.models import VideoState
 from tubelore_worker import pipeline, runner
 from tubelore_worker.pipeline import Deps, WorkerConfig
 from tubelore_worker.sponsorblock import HttpSponsorBlock
-from tubelore_worker.transcripts import make_transcript_provider
+from tubelore_worker.transcripts import HttpOEmbed, make_transcript_provider
 from tubelore_worker.youtube import SourceRef, YtDlpCaptionFetcher, YtDlpLister, parse_ref
 
 app = typer.Typer(help="Tubelore ingestion worker.", no_args_is_help=True)
@@ -39,6 +39,7 @@ def build_deps() -> Deps:
         sponsorblock=HttpSponsorBlock(),
         embedder=make_embedder(settings.embedding_model, settings.embedding_dim),
         config=WorkerConfig(transcript_monthly_limit=pipeline.transcript_monthly_limit()),
+        oembed=HttpOEmbed(),
     )
     deps.transcripts = make_transcript_provider(
         settings.transcript_provider,

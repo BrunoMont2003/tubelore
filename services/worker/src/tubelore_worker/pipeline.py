@@ -27,6 +27,7 @@ from tubelore_worker.youtube import (
     Listing,
     RateLimitedError,
     SourceRef,
+    VideoInfo,
     VideoLister,
     is_rate_limited,
     keep_listed,
@@ -115,6 +116,7 @@ class Deps:
     sleep: Any = time.sleep
     uniform: Any = random.uniform
     transcripts: Any = None  # TranscriptProvider; None = download YouTube's track via yt-dlp
+    oembed: Any = None  # OEmbedClient for the original title when the provider skips yt-dlp
     now: Callable[[], datetime] = lambda: datetime.now(UTC)  # injectable for tests
 
     def polite_sleep(self) -> None:
@@ -413,6 +415,7 @@ def sync_source(conn: psycopg.Connection, deps: Deps, source_id: str) -> int:
                 insert into videos (youtube_id, title, duration_s, channel_youtube_id, requested_by)
                 values (%s, %s, %s, %s, %s)
                 on conflict (youtube_id) do update set
+                  title = coalesce(videos.title, excluded.title),
                   duration_s = coalesce(videos.duration_s, excluded.duration_s),
                   channel_youtube_id = coalesce(
                     videos.channel_youtube_id, excluded.channel_youtube_id)
@@ -488,6 +491,38 @@ def _set_state(conn: psycopg.Connection, video_id: str, state: VideoState) -> No
     )
 
 
+def _info_without_ytdlp(
+    conn: psycopg.Connection, deps: Deps, video_id: str, youtube_id: str
+) -> VideoInfo:
+    """VideoInfo from the row stored at sync time plus oEmbed's original title.
+
+    YouTube blocks yt-dlp per-video extraction from cloud IPs, so the providers that do not
+    need it get title/duration from the flat listing; `published_at` stays unknown.
+    """
+    title, duration_s, language = conn.execute(
+        "select title, duration_s, language from videos where id = %s", (video_id,)
+    ).fetchone()
+    if deps.oembed is not None:
+        try:
+            title = deps.oembed.title(youtube_id) or title
+        except Exception as e:  # oEmbed is a nicety: the listing title is good enough
+            log.warning("oembed failed for %s: %s", youtube_id, e)
+    return VideoInfo(youtube_id, title, None, duration_s, language, None)
+
+
+def _store_transcript_facts(conn: psycopg.Connection, video_id: str, transcript: Any) -> None:
+    """Language from the transcript and, when still unknown, the duration from its last segment."""
+    conn.execute(
+        "update videos set language = coalesce(%s, language), "
+        "duration_s = coalesce(duration_s, %s), updated_at = now() where id = %s",
+        (
+            base_lang(transcript.lang) if transcript.lang else None,
+            round(max(s.end for s in transcript.segments)),
+            video_id,
+        ),
+    )
+
+
 def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     cfg = deps.config
     row = conn.execute("select youtube_id from videos where id = %s", (video_id,)).fetchone()
@@ -501,7 +536,10 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # before any request, paid or not
     deps.polite_sleep()
 
-    info = deps.fetcher.fetch_info(youtube_id)
+    if getattr(provider, "needs_info", True):
+        info = deps.fetcher.fetch_info(youtube_id)
+    else:
+        info = _info_without_ytdlp(conn, deps, video_id, youtube_id)
     conn.execute(
         """
         update videos set title = coalesce(%s, title), published_at = coalesce(%s, published_at),
@@ -522,6 +560,8 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     if paid and not reserve_transcript(conn, provider.name, limit, deps.now()):
         raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # another worker took the last unit
     transcript = provider.fetch(info)
+    if transcript is not None and transcript.segments and not getattr(provider, "needs_info", True):
+        _store_transcript_facts(conn, video_id, transcript)
     if transcript is None or not transcript.segments:
         # extension point: a Whisper fallback would transcribe here
         _set_state(conn, video_id, VideoState.NO_CAPTIONS)
