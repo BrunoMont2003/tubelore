@@ -33,6 +33,8 @@ class TranscriptProvider(Protocol):
 
 
 class YtDlpTranscripts:
+    paid = False
+
     def __init__(self, fetcher: CaptionFetcher, polite_sleep: Callable[[], None]):
         self.fetcher = fetcher
         self.polite_sleep = polite_sleep
@@ -46,6 +48,8 @@ class YtDlpTranscripts:
 
 
 class SupadataTranscripts:
+    paid = True  # every request spends a credit: the worker counts it against the monthly budget
+    name = "supadata"
     URL = "https://api.supadata.ai/v1/transcript"
 
     def __init__(self, api_key: str, *, http: httpx.Client | None = None, timeout_s: float = 60):
