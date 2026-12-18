@@ -23,6 +23,10 @@ export interface SourceProgress {
   videos_no_captions: number;
   /** Videos left out because the owner reached the video limit. */
   skipped_videos: number;
+  /** Pending videos paused until next month by the transcript budget. */
+  videos_waiting_budget: number;
+  /** Next scheduled check; null for video sources, when sync is off, or before the first sync. */
+  next_sync_at: string | null;
 }
 
 export interface ApiKeyInfo {

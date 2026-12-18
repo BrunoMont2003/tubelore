@@ -22,6 +22,8 @@ const SOURCES: SourceProgress[] = [
     videos_failed: 1,
     videos_no_captions: 1,
     skipped_videos: 0,
+    videos_waiting_budget: 0,
+    next_sync_at: "2026-12-14T16:00:00.000Z",
   },
 ];
 

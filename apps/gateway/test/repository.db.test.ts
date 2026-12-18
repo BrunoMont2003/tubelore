@@ -27,6 +27,9 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
       where w.owner_id = any(${ids}::uuid[]) or w.name like 'repo-db-test %'`;
     for (const s of sources) await sql`delete from jobs where payload ->> 'source_id' = ${s.id}`;
     await sql`delete from workspaces where owner_id = any(${ids}::uuid[]) or name like 'repo-db-test %'`;
+    const vids = await sql<{ id: string }[]>`select id from videos where youtube_id like 'repodbtest%'`;
+    for (const v of vids) await sql`delete from jobs where payload ->> 'video_id' = ${v.id}`;
+    await sql`delete from videos where youtube_id like 'repodbtest%'`;
     await sql`delete from users where email like ${"%" + DOMAIN}`;
   }
 
@@ -90,6 +93,8 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
       videos_failed: 0,
       videos_no_captions: 0,
       skipped_videos: 0,
+      videos_waiting_budget: 0,
+      next_sync_at: null,
     });
     const jobs = await jobsFor(res!.source.id);
     expect(jobs).toHaveLength(1);
@@ -103,6 +108,67 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
     await sql`update sources set skipped_videos = 7 where id = ${src!.id}`;
     expect((await repo.listSources(a, wsA))[0]).toMatchObject({ id: src!.id, skipped_videos: 7 });
     await sql`update sources set skipped_videos = 0 where id = ${src!.id}`;
+  });
+
+  describe("budget wait and next sync", () => {
+    const BUDGET = "monthly transcript budget reached";
+    let ws = "";
+    let channel = "";
+
+    async function video(sourceId: string, ytId: string, job: { state: string; error: string | null } | null, state = "pending") {
+      const v = one(await sql<{ id: string }[]>`
+        insert into videos (youtube_id, state) values (${ytId}, ${state}) returning id`);
+      await sql`insert into source_videos (source_id, video_id) values (${sourceId}, ${v.id})`;
+      if (job) {
+        await sql`insert into jobs (kind, payload, state, last_error)
+          values ('ingest_video', ${sql.json({ video_id: v.id })}, ${job.state}, ${job.error})`;
+      }
+    }
+
+    it("counts only pending videos whose queued ingest job waits on the budget", async () => {
+      ws = (await repo.createWorkspace(a, "repo-db-test budget")).id;
+      const res = await repo.addSource(a, ws, { kind: "channel", ref: "@RepoDbBudget" });
+      channel = res!.source.id;
+      await video(channel, "repodbtest01", { state: "queued", error: BUDGET });
+      await video(channel, "repodbtest02", { state: "queued", error: BUDGET });
+      await video(channel, "repodbtest03", { state: "queued", error: "monthly transcript budget reached soon" });
+      await video(channel, "repodbtest04", { state: "queued", error: null });
+      await video(channel, "repodbtest05", { state: "running", error: BUDGET });
+      await video(channel, "repodbtest06", { state: "done", error: BUDGET });
+      await video(channel, "repodbtest07", null);
+      await video(channel, "repodbtest08", { state: "queued", error: BUDGET }, "indexed");
+      const src = one((await repo.listSources(a, ws)).filter((s) => s.id === channel));
+      expect(src.videos_waiting_budget).toBe(2);
+      expect(src.videos_total).toBe(8);
+    });
+
+    it("next_sync_at is last_synced_at plus the sync interval", async () => {
+      await sql`update sources set last_synced_at = '2026-12-18T10:00:00Z', sync_enabled = true where id = ${channel}`;
+      const src = one((await repo.listSources(a, ws)).filter((s) => s.id === channel));
+      expect(new Date(src.next_sync_at!).toISOString()).toBe("2026-12-19T10:00:00.000Z");
+      const hourly = createPgRepository(url!, { syncIntervalHours: 6 });
+      try {
+        const six = one((await hourly.listSources(a, ws)).filter((s) => s.id === channel));
+        expect(new Date(six.next_sync_at!).toISOString()).toBe("2026-12-18T16:00:00.000Z");
+      } finally {
+        await hourly.close();
+      }
+    });
+
+    it("next_sync_at is null when never synced or when sync is disabled", async () => {
+      await sql`update sources set last_synced_at = null where id = ${channel}`;
+      expect(one((await repo.listSources(a, ws)).filter((s) => s.id === channel)).next_sync_at).toBeNull();
+      await sql`update sources set last_synced_at = now(), sync_enabled = false where id = ${channel}`;
+      expect(one((await repo.listSources(a, ws)).filter((s) => s.id === channel)).next_sync_at).toBeNull();
+    });
+
+    it("next_sync_at is null for video sources even when synced", async () => {
+      const res = await repo.addSource(a, ws, { kind: "video", ref: "kIMoP25meEo" });
+      await sql`update sources set last_synced_at = now() where id = ${res!.source.id}`;
+      const src = one((await repo.listSources(a, ws)).filter((s) => s.id === res!.source.id));
+      expect(src.next_sync_at).toBeNull();
+      expect(src.last_synced_at).not.toBeNull();
+    });
   });
 
   it("adding the same source again creates no second job and reports created=false", async () => {
