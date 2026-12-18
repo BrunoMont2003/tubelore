@@ -345,6 +345,16 @@ describe("answering", () => {
     );
   });
 
+  it("renders markdown emphasis as Telegram HTML in streamed edits and the final message", async () => {
+    const t = setup({ script: [token("1.  **Constr"), { advance: 1200 }, token("ucción:** Putin"), { advance: 1200 }, token(" *dijo* `x`"), done] });
+    await t.run(textUpdate("q"));
+    expect(t.api.edits().map((e) => e.text)).toEqual([
+      "1.  **Construcción:** Putin".replace("**Construcción:**", "<b>Construcción:</b>"),
+      "1.  <b>Construcción:</b> Putin <i>dijo</i> <code>x</code>",
+    ]);
+    expect(t.api.edits().every((e) => e.opts?.parseMode === "HTML")).toBe(true);
+  });
+
   it("stores the question and the answer text without the citation list", async () => {
     const t = setup({ script: [token("The answer"), cite(1, "dQw4w9WgXcQ", "V", 1), done] });
     await t.run(textUpdate("the question"));
