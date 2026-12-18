@@ -87,6 +87,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
+  const [deep, setDeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -162,7 +163,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     const question = input.trim();
     if (!question || busy || !workspaceId) return;
     const history = [...turns, { role: "user" as const, content: question }];
-    setTurns([...history, { role: "assistant", content: "", citations: [], status: "streaming" }]);
+    setTurns([...history, { role: "assistant", content: "", citations: [], status: "streaming", steps: [] }]);
     setInput("");
     setQuotaNotice(null);
     setBusy(true);
@@ -170,8 +171,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     abort.current = ctl;
     try {
       const payload = history.map(({ role, content }) => ({ role, content }));
-      for await (const ev of streamAnswer(workspaceId, payload, ctl.signal)) {
-        if (ev.type === "token") patchLast((a) => ({ ...a, content: a.content + ev.text }));
+      for await (const ev of streamAnswer(workspaceId, payload, ctl.signal, { deep })) {
+        if (ev.type === "step") patchLast((a) => ({ ...a, steps: [...a.steps, { tool: ev.tool, input: ev.input }] }));
+        else if (ev.type === "token") patchLast((a) => ({ ...a, content: a.content + ev.text }));
         else if (ev.type === "citation") patchLast((a) => ({ ...a, citations: [...a.citations, ev.citation] }));
         else if (ev.type === "error") patchLast((a) => ({ ...a, status: "error", error: ev.message }));
         else patchLast((a) => (a.status === "error" ? a : { ...a, status: "done" }));
@@ -200,6 +202,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     setSources(null);
     setSourcesError(null);
     setTurns([]);
+    setDeep(false);
   }
 
   async function create(name: string) {
@@ -325,7 +328,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
               {t.content}
             </div>
           ) : (
-            <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} />
+            <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} steps={t.steps} />
           ),
         )}
         {quotaNotice && (
@@ -362,7 +365,20 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
         >
           Send
         </button>
+        <button
+          type="button"
+          aria-pressed={deep}
+          onClick={() => setDeep((d) => !d)}
+          className={`rounded border px-3 py-2 ${deep ? "border-indigo-600 bg-indigo-50 text-indigo-700" : "border-slate-300 text-slate-700"}`}
+        >
+          Deep
+        </button>
       </form>
+      {deep && (
+        <p className="-mt-2 text-xs text-slate-600">
+          {usage?.byok ? "Deep mode searches several times." : `Deep mode searches several times. Uses ${usage?.deep_cost ?? 3} questions.`}
+        </p>
+      )}
       {settingsOpen && (
         <Settings
           onClose={() => setSettingsOpen(false)}

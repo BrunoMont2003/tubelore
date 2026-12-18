@@ -1,14 +1,23 @@
 import { formatTimestamp, splitReferences } from "../lib/format";
-import type { AnswerStatus, Citation } from "../lib/types";
+import type { AnswerStatus, AnswerStep, Citation } from "../lib/types";
 
 interface Props {
   text: string;
   citations: Citation[];
   status: AnswerStatus;
   error?: string;
+  steps?: AnswerStep[];
 }
 
-export function AssistantMessage({ text, citations, status, error }: Props) {
+/** One progress line per Deep-mode tool call. */
+function stepLabel({ tool, input }: AnswerStep): string {
+  if (tool === "search") return `Searching: ${input}`;
+  if (tool === "list_videos") return "Listing videos";
+  if (tool === "read_video") return "Reading a video";
+  return tool;
+}
+
+export function AssistantMessage({ text, citations, status, error, steps = [] }: Props) {
   const byN = new Map(citations.map((c) => [c.n, c]));
   const parts = splitReferences(text, new Set(byN.keys()));
   const waiting = status === "streaming" && text === "";
@@ -16,7 +25,16 @@ export function AssistantMessage({ text, citations, status, error }: Props) {
   return (
     <div className="max-w-prose rounded-lg bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
       {waiting ? (
-        <p className="text-slate-500">Thinking…</p>
+        <>
+          <p className="text-slate-500">Thinking…</p>
+          {steps.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-sm text-slate-500">
+              {steps.map((s, i) => (
+                <li key={i}>{stepLabel(s)}</li>
+              ))}
+            </ul>
+          )}
+        </>
       ) : (
         <p className="whitespace-pre-wrap leading-relaxed">
           {parts.map((p, i) =>
