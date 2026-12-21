@@ -183,8 +183,10 @@ describe("Deep toggle", () => {
 
   it("resets to off when the workspace changes", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Deep" }));
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "w2" } });
+    // The Deep button renders before the workspace list loads; wait for the selector.
+    const workspace = await screen.findByLabelText("Workspace");
+    fireEvent.click(screen.getByRole("button", { name: "Deep" }));
+    fireEvent.change(workspace, { target: { value: "w2" } });
     expect(screen.getByRole("button", { name: "Deep" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
