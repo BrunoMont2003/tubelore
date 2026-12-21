@@ -244,6 +244,10 @@ def create_app(
         if user_key and not (body.model and body.model.strip()):
             raise HTTPException(422, "model is required with api_key")
         model = body.model.strip() if user_key else body.model or state.settings.llm_model
+        deep_model = state.settings.deep_llm_model.strip()
+        use_deep_model = body.mode == "deep" and not user_key and bool(deep_model)
+        if use_deep_model:  # the owner's deep model wins over LLM_MODEL and a request model
+            model = deep_model
         last_user = next((m for m in reversed(body.messages) if m.role == "user"), None)
         if last_user is None:
             raise HTTPException(422, "messages must contain a user message")
@@ -251,7 +255,7 @@ def create_app(
         llm_client = state.llm
         if user_key:  # BYOK: never falls back to the owner's client or environment key
             llm_client = build_keyed_client(user_key)
-        elif body.model and not state.llm_injected:
+        elif (body.model or use_deep_model) and not state.llm_injected:
             try:  # a per-request model may belong to another provider than LLM_MODEL
                 llm_client = make_llm_client(state.settings, model)
             except LLMConfigError as e:

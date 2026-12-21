@@ -94,7 +94,9 @@ for a user with `workspace create "Name" --owner you@example.com`.
 
 - Each user gets **20 questions per day** (UTC) on the owner's key (`DAILY_MESSAGE_LIMIT`).
   A deep question (web "Deep" toggle or Telegram `/deep`) uses 3 of them and is refused when
-  fewer than 3 are left.
+  fewer than 3 are left. Deep questions without an own key run on `DEEP_LLM_MODEL` (empty =
+  `LLM_MODEL`), and the owner's provider account pays for them (for example `OPENAI_API_KEY`
+  for an OpenAI model).
   A user who saves their own key (Groq, OpenAI, Anthropic or Google Gemini, in Settings) has
   **no limit** and their questions use that key. Own keys need `BYOK_ENCRYPTION_KEY`; without it
   the settings form is hidden and quotas still work.
