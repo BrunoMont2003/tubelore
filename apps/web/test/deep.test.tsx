@@ -62,7 +62,7 @@ const tok = (text: string) => `event: token\ndata: ${JSON.stringify({ text })}\n
 
 async function ask(question: string) {
   // The question box and Send stay disabled until the workspace list loads.
-  await screen.findByLabelText("Workspace");
+  await screen.findByRole("button", { name: /^Other/ });
   fireEvent.change(screen.getByLabelText("Question"), { target: { value: question } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(streams.length).toBeGreaterThan(0));
@@ -185,10 +185,10 @@ describe("Deep toggle", () => {
 
   it("resets to off when the workspace changes", async () => {
     render(<App />);
-    // The Deep button renders before the workspace list loads; wait for the selector.
-    const workspace = await screen.findByLabelText("Workspace");
+    // The Deep button renders before the workspace list loads; wait for the rail.
+    const other = await screen.findByRole("button", { name: /^Other/ });
     fireEvent.click(screen.getByRole("button", { name: "Deep" }));
-    fireEvent.change(workspace, { target: { value: "w2" } });
+    fireEvent.click(other);
     expect(screen.getByRole("button", { name: "Deep" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });

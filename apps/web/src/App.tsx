@@ -3,7 +3,15 @@ import { AssistantMessage } from "./components/AssistantMessage";
 import { AddForm } from "./components/AddForm";
 import { SignIn } from "./components/SignIn";
 import { Settings } from "./components/Settings";
-import { SourcesPanel } from "./components/SourcesPanel";
+import { Onboarding } from "./components/Onboarding";
+import { Composer } from "./components/chat/Composer";
+import { EvidencePanel } from "./components/chat/EvidencePanel";
+import { QuotaNotice } from "./components/chat/QuotaNotice";
+import { ConversationHeader } from "./components/shell/ConversationHeader";
+import { MobileSheet } from "./components/shell/MobileSheet";
+import { Rail } from "./components/shell/Rail";
+import { TopBar } from "./components/shell/TopBar";
+import { useIsDesktop } from "./components/shell/useMediaQuery";
 import {
   addSource,
   createWorkspace,
@@ -23,19 +31,6 @@ type Assistant = Extract<ChatTurn, { role: "assistant" }>;
 
 /** How often source progress refreshes while some videos are still being ingested. */
 const SOURCES_POLL_MS = 30_000;
-
-const PROVIDER_LABELS: Record<string, string> = {
-  groq: "Groq",
-  openai: "OpenAI",
-  anthropic: "Anthropic",
-  gemini: "Google Gemini",
-};
-
-/** Header text for the quota, or for the provider whose key is in use. */
-function usageLabel(u: Usage): string {
-  if (u.byok) return `Using your ${PROVIDER_LABELS[u.byok.provider] ?? u.byok.provider} key`;
-  return `${Math.max(u.limit - u.used, 0)} of ${u.limit} free questions left today`;
-}
 
 /** Sign-in errors the gateway reports when the Google account has no invite. */
 const NO_INVITE_ERRORS = new Set(["unable_to_create_user", "signup_disabled"]);
@@ -73,8 +68,8 @@ export function App() {
     return () => ctl.abort();
   }, []);
 
-  if (sessionError) return <p role="alert" className="m-4 rounded bg-red-50 p-3 text-red-700">{sessionError}</p>;
-  if (user === undefined) return <p className="m-4 text-slate-500">Loading…</p>;
+  if (sessionError) return <p role="alert" className="m-4 rounded-lg bg-danger-soft p-3 text-danger">{sessionError}</p>;
+  if (user === undefined) return <p className="m-4 text-muted">Loading…</p>;
   if (user === null) return <SignIn notice={notice} />;
   return <Chat user={user} onSignedOut={() => setUser(null)} />;
 }
@@ -95,6 +90,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<number | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const desktop = useIsDesktop();
 
   /** Routes a failed call: an expired session returns to sign-in, anything else is the caller's to show. */
   function expired(e: unknown): boolean {
@@ -149,7 +147,10 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     };
   }, [workspaceId, refresh]);
 
-  useEffect(() => bottom.current?.scrollIntoView?.({ behavior: "smooth" }), [turns]);
+  // Braces matter: Chrome 159+ returns a Promise from scrollIntoView, which React would call as the cleanup.
+  useEffect(() => {
+    bottom.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, [turns]);
 
   function patchLast(patch: (a: Assistant) => Assistant) {
     setTurns((t) => {
@@ -165,6 +166,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     const history = [...turns, { role: "user" as const, content: question }];
     setTurns([...history, { role: "assistant", content: "", citations: [], status: "streaming", steps: [] }]);
     setInput("");
+    setActiveCitation(null);
     setQuotaNotice(null);
     setBusy(true);
     const ctl = new AbortController();
@@ -203,6 +205,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     setSources(null);
     setSourcesError(null);
     setTurns([]);
+    setActiveCitation(null);
     setDeep(false);
   }
 
@@ -244,141 +247,126 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     onSignedOut();
   }
 
-  return (
-    <div className="mx-auto flex h-screen max-w-3xl flex-col gap-4 p-4 text-slate-900">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h1 className="text-xl font-semibold">Tubelore</h1>
-        <div className="flex flex-wrap items-center gap-3">
-          {workspaces && workspaces.length > 0 && (
-            <select
-              aria-label="Workspace"
-              value={workspaceId}
-              onChange={(e) => selectWorkspace(e.target.value)}
-              disabled={busy}
-              className="rounded border border-slate-300 bg-white px-2 py-1"
-            >
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} ({w.videos_indexed} videos)
-                </option>
-              ))}
-            </select>
-          )}
-          {usage && <span className="whitespace-nowrap text-xs text-slate-600">{usageLabel(usage)}</span>}
-          <span className="flex flex-col text-right text-xs leading-tight text-slate-600">
-            <span className="font-medium text-slate-800">{user.name}</span>
-            <span>{user.email}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
-          >
-            Settings
-          </button>
-          <button
-            type="button"
-            onClick={logout}
-            className="whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
-          >
-            Sign out
-          </button>
-        </div>
-      </header>
+  const workspace = workspaces?.find((w) => w.id === workspaceId);
+  const lastAssistant = turns.map((t) => t.role).lastIndexOf("assistant");
+  const latestCitations = (turns[lastAssistant] as Assistant | undefined)?.citations ?? [];
+  const showOnboarding = turns.length === 0 && (empty || (!!workspaceId && sources !== null && sources.length === 0));
+  const videosIndexed = sources ? sources.reduce((n, s) => n + s.videos_indexed, 0) : (workspace?.videos_indexed ?? 0);
+  const deepHint = deep
+    ? usage?.byok
+      ? "Deep mode searches several times."
+      : `Deep mode searches several times. Uses ${usage?.deep_cost ?? 3} questions.`
+    : null;
 
-      {loadError && <p role="alert" className="rounded bg-red-50 p-3 text-red-700">{loadError}</p>}
-      {workspaces === null && !loadError && <p className="text-slate-500">Loading workspaces…</p>}
-      {workspaceId && (sources || sourcesError) && (
-        <details className="rounded border border-slate-200 bg-white px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium text-slate-700">Sources</summary>
-          <div className="mt-2 space-y-3">
-            {sourcesError ? (
-              <p className="text-sm text-red-700">{sourcesError}</p>
-            ) : (
-              <SourcesPanel sources={sources!} onRemove={remove} />
-            )}
-            <AddForm
-              label="Channel, playlist or video"
-              submitLabel="Add source"
-              placeholder="Channel URL, @handle, playlist or video URL"
-              onSubmit={add}
-            />
-          </div>
-        </details>
-      )}
-      {empty ? (
-        <div className="space-y-2 rounded bg-amber-50 p-3 text-amber-800">
-          <p>No workspaces yet. Create one to start adding sources.</p>
-          <AddForm label="Workspace name" submitLabel="Create workspace" maxLength={80} onSubmit={create} />
-        </div>
-      ) : (
-        workspaces !== null && (
-          <details className="rounded border border-slate-200 bg-white px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium text-slate-700">New workspace</summary>
-            <div className="mt-2">
-              <AddForm label="Workspace name" submitLabel="Create workspace" maxLength={80} onSubmit={create} />
-            </div>
-          </details>
-        )
-      )}
+  function openSettings() {
+    setSheetOpen(false);
+    setSettingsOpen(true);
+  }
 
-      <main className="flex-1 space-y-4 overflow-y-auto">
-        {turns.map((t, i) =>
-          t.role === "user" ? (
-            <div key={i} className="ml-auto max-w-prose rounded-lg bg-indigo-600 px-4 py-2 text-white">
-              {t.content}
-            </div>
-          ) : (
-            <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} steps={t.steps} notice={t.notice} />
-          ),
-        )}
-        {quotaNotice && (
-          <div className="max-w-prose rounded-lg bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
-            <p role="alert" className="rounded bg-amber-50 px-2 py-1 text-sm text-amber-800">
-              {quotaNotice}
-            </p>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="mt-2 rounded bg-indigo-600 px-3 py-1.5 text-sm text-white"
-            >
-              Add your own key
-            </button>
-          </div>
-        )}
-        <div ref={bottom} />
-      </main>
-
-      <form onSubmit={send} className="flex gap-2">
-        <input
-          aria-label="Question"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          maxLength={4000}
-          placeholder="Ask about the indexed videos…"
-          disabled={!workspaceId}
-          className="flex-1 rounded border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+  const conversation = (
+    <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {desktop && (
+        <ConversationHeader
+          title={workspace?.name ?? "Tubelore"}
+          videosIndexed={videosIndexed}
+          sources={workspaceId ? sources : null}
+          sourcesError={workspaceId ? sourcesError : null}
+          onAddSource={add}
+          onRemoveSource={remove}
         />
-        <button
-          type="submit"
-          disabled={busy || !input.trim() || !workspaceId}
-          className="rounded bg-indigo-600 px-4 py-2 text-white disabled:opacity-50"
-        >
-          Send
-        </button>
-        <button
-          type="button"
-          aria-pressed={deep}
-          onClick={() => setDeep((d) => !d)}
-          className={`rounded border px-3 py-2 ${deep ? "border-indigo-600 bg-indigo-50 text-indigo-700" : "border-slate-300 text-slate-700"}`}
-        >
-          Deep
-        </button>
-      </form>
-      {deep && (
-        <p className="-mt-2 text-xs text-slate-600">
-          {usage?.byok ? "Deep mode searches several times." : `Deep mode searches several times. Uses ${usage?.deep_cost ?? 3} questions.`}
-        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-5 lg:px-10 lg:pt-7">
+        <div className="mx-auto grid max-w-[680px] gap-6">
+          {loadError && (
+            <p role="alert" className="rounded-lg bg-danger-soft p-3 text-danger">
+              {loadError}
+            </p>
+          )}
+          {workspaces === null && !loadError && <p className="text-muted">Loading workspaces…</p>}
+          {showOnboarding && (
+            <Onboarding workspaceName={empty ? null : (workspace?.name ?? null)} onCreate={create} onAddSource={add} />
+          )}
+          {turns.map((t, i) =>
+            t.role === "user" ? (
+              <div
+                key={i}
+                className="max-w-[88%] justify-self-end whitespace-pre-wrap rounded-2xl rounded-br-sm bg-ink px-4 py-3 text-paper lg:max-w-[80%]"
+              >
+                {t.content}
+              </div>
+            ) : (
+              <AssistantMessage
+                key={i}
+                text={t.content}
+                citations={t.citations}
+                status={t.status}
+                error={t.error}
+                steps={t.steps}
+                notice={t.notice}
+                inlineCitations={!desktop}
+                activeCitation={i === lastAssistant ? activeCitation : null}
+                onCitationActive={i === lastAssistant ? setActiveCitation : undefined}
+              />
+            ),
+          )}
+          {quotaNotice && <QuotaNotice message={quotaNotice} onAddKey={() => setSettingsOpen(true)} />}
+          <div ref={bottom} />
+        </div>
+      </div>
+      {!empty && (
+        <div className="flex-none border-t border-line bg-surface px-3 pb-5 pt-2.5 lg:border-0 lg:bg-transparent lg:px-10 lg:pb-5.5 lg:pt-3.5">
+          <Composer
+            value={input}
+            onChange={setInput}
+            onSubmit={send}
+            deep={deep}
+            onDeepChange={setDeep}
+            disabled={!workspaceId}
+            sending={busy}
+            hint={deepHint}
+            placeholder={workspace ? `Ask about the videos in ${workspace.name}…` : "Ask about the indexed videos…"}
+          />
+        </div>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="flex h-dvh flex-col bg-paper text-ink lg:grid lg:grid-cols-[264px_minmax(0,1fr)_392px]">
+      {desktop ? (
+        <Rail
+          user={user}
+          usage={usage}
+          workspaces={workspaces}
+          activeId={workspaceId}
+          busy={busy}
+          onSelect={selectWorkspace}
+          onCreate={create}
+          onOpenSettings={openSettings}
+          onSignOut={logout}
+        />
+      ) : (
+        <TopBar user={user} usage={usage} title={workspace?.name ?? "Tubelore"} onMenu={() => setSheetOpen(true)} />
+      )}
+      {conversation}
+      {desktop && <EvidencePanel citations={latestCitations} active={activeCitation} />}
+      {!desktop && sheetOpen && (
+        <MobileSheet
+          workspaces={workspaces ?? []}
+          activeId={workspaceId}
+          workspaceName={workspace?.name ?? ""}
+          busy={busy}
+          sources={sources}
+          sourcesError={sourcesError}
+          usage={usage}
+          onSelect={selectWorkspace}
+          onCreate={create}
+          onAddSource={add}
+          onRemoveSource={remove}
+          onOpenSettings={openSettings}
+          onSignOut={logout}
+          onClose={() => setSheetOpen(false)}
+        />
       )}
       {settingsOpen && (
         <Settings
