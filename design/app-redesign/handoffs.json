@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "chosen": "01-reading-room.html",
+  "handoffs": {
+    "01-reading-room.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-21T17:24:22.747Z",
+      "startedAt": "2026-12-21T17:24:40.222Z",
+      "implementedAt": "2026-12-21T17:43:15.076Z",
+      "feature": "odd/tasks/ui-redesign.md",
+      "note": "Browser-checked with a mocked API in Chrome 159: matches the artboard. Fixed a blank-page crash (scrollIntoView returns a Promise), the composer focus ring and the mobile composer height. Live preview still needs a gateway on :8080.",
+      "previewUrl": "http://127.0.0.1:5173/"
+    }
+  }
+}
