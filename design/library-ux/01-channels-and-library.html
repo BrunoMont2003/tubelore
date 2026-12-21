@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tubelore — Channels, Markdown answers, grouped evidence, library</title>
+<style>
+  :root {
+    --paper: #fbf8f3; --paper-2: #f4efe6; --paper-hover: #ece5d9; --surface: #ffffff;
+    --ink: #1f1b16; --ink-2: #4a433b; --muted: #6b6259;
+    --line: #e7dfd3; --line-strong: #d8cdbd; --line-dashed: #cfc4b4;
+    --accent: #9c2f1f; --accent-ink: #ffffff; --accent-soft: #f6e6df; --accent-line: #e3c9bf;
+    --ok: #2f6b45; --ok-soft: #e3f0e6; --warn: #7a4f00; --warn-soft: #fbf0d9; --busy: #b7791f;
+    --danger: #a1261b; --danger-soft: #fbe9e6;
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --shadow-composer: 0 1px 2px rgb(31 27 22 / 0.06), 0 8px 24px rgb(31 27 22 / 0.06);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #d9d4cc; font: 15px/1.5 var(--sans); color: var(--ink); }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .frame-label { padding: 28px 56px 12px; font: 600 13px/1 var(--sans); color: #4a433b; }
+  .frame-label span { font-weight: 400; color: #6b6259; }
+
+  /* ---------- Shell ---------- */
+  .desktop { width: 1440px; height: 900px; display: grid; grid-template-columns: 280px 1fr 392px; background: var(--paper); overflow: hidden; }
+  .desktop.lib { grid-template-columns: 280px 1fr; }
+  .rail { border-right: 1px solid var(--line); background: var(--paper-2); display: flex; flex-direction: column; padding: 18px 14px; gap: 18px; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; font: 600 20px/1 var(--serif); }
+  .ws-switch { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; text-align: left; }
+  .ws-switch b { flex: 1; font-weight: 600; }
+  .ws-switch small { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sec-h { display: flex; justify-content: space-between; align-items: center; margin: 0 6px 6px; font: 600 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .sec-h a { font: 500 12.5px var(--sans); letter-spacing: 0; text-transform: none; color: var(--accent); text-decoration: none; }
+  .chan-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .chan { display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: center; padding: 8px; border-radius: 9px; color: inherit; text-decoration: none; }
+  .chan:hover { background: var(--paper-hover); }
+  .chan[aria-current] { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+  .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--sans); color: #fff; }
+  .av.z { background: #7c4a2d; } .av.t { background: #2f5d6b; } .av.c { background: #5b4a7c; }
+  .chan .row { display: flex; justify-content: space-between; gap: 6px; font-size: 14px; }
+  .chan .row b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chan .row span { font: 12px var(--mono); color: var(--muted); }
+  .chan .bar { margin-top: 4px; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .chan .bar i { display: block; height: 100%; background: var(--ok); }
+  .chan .bar.busy i { background: var(--busy); }
+  .chan small { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+  .st { font-weight: 600; } .st.ok { color: var(--ok); } .st.busy { color: var(--warn); }
+  .ghost { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px dashed var(--line-dashed); border-radius: 9px; background: none; color: var(--ink-2); cursor: pointer; font-size: 14px; }
+  .nav-link { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; color: var(--ink-2); text-decoration: none; font-size: 14px; }
+  .nav-link:hover { background: var(--paper-hover); }
+  .nav-link[aria-current] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+  .rail-foot { margin-top: auto; display: grid; gap: 10px; }
+  .meter { padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--ink-2); }
+  .meter .bar { height: 6px; margin: 8px 0; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .meter .bar i { display: block; height: 100%; background: var(--accent); }
+  .meter a { color: var(--accent); }
+  .me { display: flex; align-items: center; gap: 10px; padding: 4px 6px; font-size: 14px; font-weight: 500; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font: 600 12px/1 var(--sans); }
+
+  .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 40px; border-bottom: 1px solid var(--line); }
+  .head h1 { margin: 0; font: 600 22px/1.2 var(--serif); }
+  .head p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13.5px; color: var(--ink-2); cursor: pointer; text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .thread { flex: 1; overflow: hidden; padding: 26px 40px 8px; }
+  .inner { max-width: 680px; margin: 0 auto; display: grid; gap: 22px; }
+  .q { justify-self: end; max-width: 80%; padding: 11px 16px; background: var(--ink); color: #fbf8f3; border-radius: 16px 16px 4px 16px; }
+
+  /* Markdown answer */
+  .answer { font: 17px/1.7 var(--serif); }
+  .answer p { margin: 0 0 12px; }
+  .answer ul { margin: 0 0 12px; padding-left: 22px; }
+  .answer li { margin: 0 0 8px; padding-left: 4px; }
+  .answer li::marker { color: var(--accent); }
+  .answer strong { font-weight: 700; }
+  .ref { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; margin: 0 1px; vertical-align: 2px; border-radius: 6px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); font: 600 12px/1 var(--sans); text-decoration: none; cursor: pointer; }
+  .ref:hover, .ref.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  .composer { padding: 12px 40px 20px; }
+  .composer form { max-width: 680px; margin: 0 auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 16px; padding: 12px 12px 10px 16px; box-shadow: var(--shadow-composer); color: var(--muted); }
+  .composer .row { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--line); }
+  .seg span { padding: 5px 12px; border-radius: 7px; font-size: 13px; color: var(--ink-2); }
+  .seg span.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+
+  /* Grouped evidence */
+  .evidence { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+  .ev-head { padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+  .ev-head h2 { margin: 0; font: 600 17px/1.3 var(--serif); }
+  .ev-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+  .ev-list { list-style: none; margin: 0; padding: 12px; display: grid; gap: 10px; overflow: hidden; align-content: start; }
+  .vcard { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); overflow: hidden; }
+  .vcard header { display: grid; grid-template-columns: 30px 1fr; gap: 10px; padding: 12px 14px 8px; }
+  .vcard h3 { margin: 0; font: 600 14.5px/1.35 var(--sans); }
+  .vcard .meta { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .quotes { list-style: none; margin: 0; padding: 0 8px 8px; display: grid; gap: 2px; }
+  .quote { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: start; padding: 8px 6px; border-radius: 8px; transition: background .15s, box-shadow .15s; }
+  .quote.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .n { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: 600 11.5px/1 var(--sans); }
+  .quote blockquote { margin: 0; font: italic 14.5px/1.5 var(--serif); color: var(--ink-2); }
+  .ts { font: 600 12px var(--mono); color: var(--accent); text-decoration: none; padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); white-space: nowrap; }
+  .ts:hover { border-color: var(--accent); }
+  .more { padding: 0 14px 12px 50px; font-size: 13px; }
+  .more a { color: var(--accent); }
+
+  /* Library */
+  .lib-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .lib-body { flex: 1; overflow: hidden; padding: 24px 40px; display: grid; gap: 20px; align-content: start; }
+  .chan-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .ccard { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); display: grid; gap: 8px; }
+  .ccard[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .ccard .top { display: flex; gap: 10px; align-items: center; }
+  .ccard .top div { flex: 1; min-width: 0; }
+  .ccard b { display: block; font-size: 15px; }
+  .ccard small { color: var(--muted); font-size: 12.5px; }
+  .ccard .bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .ccard .bar i { display: block; height: 100%; background: var(--ok); }
+  .ccard .bar.busy i { background: var(--busy); }
+  .ccard .facts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--muted); }
+  .ccard.add { border-style: dashed; border-color: var(--line-dashed); background: none; align-content: center; justify-items: start; color: var(--ink-2); }
+  .ccard.add form { display: flex; gap: 8px; width: 100%; }
+  .ccard.add input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .search { flex: 1; min-width: 260px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--muted); }
+  .chips { display: inline-flex; gap: 6px; }
+  .chip { padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 13px; color: var(--ink-2); }
+  .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 600; }
+  .chip small { color: inherit; opacity: .75; font-variant-numeric: tabular-nums; }
+  table.videos { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .videos caption { text-align: left; padding: 0 0 8px; font-size: 13px; color: var(--muted); }
+  .videos th { text-align: left; padding: 10px 14px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); background: var(--paper-2); border-bottom: 1px solid var(--line); }
+  .videos td { padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .videos tr:last-child td { border-bottom: 0; }
+  .videos td.title b { font-weight: 600; }
+  .videos td.num { font: 13px var(--mono); color: var(--ink-2); white-space: nowrap; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.busy { background: var(--warn-soft); color: var(--warn); }
+  .pill.none { background: var(--paper-2); color: var(--muted); }
+  .pill.fail { background: var(--danger-soft); color: var(--danger); }
+  .yt { color: var(--accent); font-size: 13px; text-decoration: none; white-space: nowrap; }
+  .pager { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
+
+  /* Mobile */
+  .board { padding: 12px 56px 56px; display: flex; gap: 48px; align-items: flex-start; }
+  .board-col { display: grid; gap: 12px; }
+  .phone { width: 390px; height: 800px; border-radius: 36px; background: var(--paper); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 10px #1f1b16, 0 24px 48px rgba(0,0,0,.25); }
+  .m-top { display: flex; align-items: center; gap: 10px; padding: 46px 14px 10px; border-bottom: 1px solid var(--line); background: var(--paper-2); }
+  .m-top .t { flex: 1; min-width: 0; }
+  .m-top .t b { display: block; font: 600 16px/1.2 var(--serif); }
+  .m-top .t small { font-size: 12px; color: var(--muted); }
+  .icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; color: var(--ink-2); }
+  .m-tabs { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--paper); }
+  .m-body { flex: 1; overflow: hidden; padding: 14px; display: grid; gap: 12px; align-content: start; }
+  .m-body .answer { font-size: 16px; }
+  .m-group { flex: none; width: 300px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; display: grid; gap: 6px; font-size: 13px; }
+  .m-group b { font-weight: 600; }
+  .m-group .meta { color: var(--muted); font-size: 12px; }
+  .m-group .qs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .m-row { display: flex; gap: 10px; overflow: hidden; }
+  .m-vid { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 11px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .m-vid b { font-weight: 600; }
+  .m-vid small { grid-column: 1; color: var(--muted); font-size: 12.5px; }
+  .m-vid .pill { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+  .demo { font-size: 12px; color: #6b6259; padding: 0 56px 32px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<p class="frame-label">1 · Chat <span>— channels always visible in the rail, Markdown answer, evidence grouped by video</span></p>
+<div class="desktop">
+  <nav class="rail" aria-label="Workspace">
+    <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="4" width="24" height="18" rx="5" fill="#9c2f1f"/><path d="M7 10h12M7 14h8M7 18h10" stroke="#fbf8f3" stroke-width="2" stroke-linecap="round"/></svg>Tubelore</div>
+    <button class="ws-switch" type="button" aria-haspopup="listbox" aria-label="Switch workspace, current Phase 1 eval"><b>Phase 1 eval</b><small>739</small><span aria-hidden="true">⌄</span></button>
+    <div>
+      <p class="sec-h">Channels <a href="#lib">Library</a></p>
+      <ul class="chan-list">
+        <li><a class="chan" href="#lib"><span class="av z" aria-hidden="true">Z</span><div><div class="row"><b>Zunzunegui</b><span>542/544</span></div><div class="bar"><i style="width:100%"></i></div><small><span class="st ok">Up to date</span> · 2 without captions</small></div></a></li>
+        <li><a class="chan" href="#lib"><span class="av t" aria-hidden="true">T</span><div><div class="row"><b>Tom Bidgood</b><span>197/197</span></div><div class="bar"><i style="width:100%"></i></div><small><span class="st ok">Up to date</span> · checked 3 h ago</small></div></a></li>
+      </ul>
+    </div>
+    <button class="ghost" type="button"><span aria-hidden="true">＋</span> Add channel, playlist or video</button>
+    <div class="rail-foot">
+      <div class="meter">42 of 50 free questions left today<div class="bar"><i style="width:84%"></i></div><a href="#">Use your own API key</a></div>
+      <div class="me"><span class="avatar" aria-hidden="true">BM</span>Bruno Mont</div>
+    </div>
+  </nav>
+
+  <section class="center" aria-label="Conversation">
+    <header class="head">
+      <div><h1>Phase 1 eval</h1><p>739 videos indexed from 2 channels</p></div>
+      <a class="btn" href="#lib">Browse library</a>
+    </header>
+    <div class="thread"><div class="inner">
+      <div class="q">por que el comunismo no funciona?</div>
+      <div class="answer">
+        <p>Según los videos, el comunismo no funciona por estas razones:</p>
+        <ul>
+          <li><strong>Es violento y opresor.</strong> Se describe como un sistema que “acaba con toda libertad”<a class="ref" data-c="1" href="#">1</a> y “sumerge a todo el mundo en la miseria”<a class="ref" data-c="2" href="#">2</a>.</li>
+          <li><strong>Prohíbe salir del país.</strong> Los ciudadanos tienen “prohibido salir del país”<a class="ref" data-c="3" href="#">3</a><a class="ref" data-c="4" href="#">4</a>.</li>
+          <li><strong>Causa hambrunas por mala distribución.</strong> No por falta de producción, sino porque “esos alimentos no llegan a su destino”<a class="ref" data-c="5" href="#">5</a>.</li>
+        </ul>
+        <p>El episodio también destaca que China, a pesar de su partido comunista, “no es comunista” en lo económico<a class="ref" data-c="6" href="#">6</a>.</p>
+      </div>
+    </div></div>
+    <div class="composer"><form onsubmit="return false"><span>Ask about the videos in Phase 1 eval…</span><div class="row"><span class="seg"><span class="on">Quick</span><span>Deep</span></span><span class="btn primary">Send ↵</span></div></form></div>
+  </section>
+
+  <aside class="evidence" aria-labelledby="ev">
+    <div class="ev-head"><h2 id="ev">Evidence</h2><p>6 quotes from 2 videos</p></div>
+    <ol class="ev-list">
+      <li class="vcard">
+        <header><span class="av z" aria-hidden="true">Z</span><div><h3>El muro de Berlín y el fracaso del comunismo</h3><p class="meta">Zunzunegui · Mar 2024 · 4 quotes</p></div></header>
+        <ol class="quotes">
+          <li class="quote" id="q1"><span class="n">1</span><blockquote>“porque es opresor, porque acaba con toda libertad”</blockquote><a class="ts" href="#">15:22</a></li>
+          <li class="quote" id="q2"><span class="n">2</span><blockquote>“sumerge a todo el mundo en la miseria”</blockquote><a class="ts" href="#">15:24</a></li>
+          <li class="quote" id="q3"><span class="n">3</span><blockquote>“tenían esta característica, prohibido salir del país”</blockquote><a class="ts" href="#">15:37</a></li>
+          <li class="quote" id="q4"><span class="n">4</span><blockquote>“tú tienes prohibido irte”</blockquote><a class="ts" href="#">15:44</a></li>
+        </ol>
+      </li>
+      <li class="vcard">
+        <header><span class="av z" aria-hidden="true">Z</span><div><h3>¿China sigue siendo comunista? La verdad detrás de su revolución</h3><p class="meta">Zunzunegui · Nov 2024 · 2 quotes</p></div></header>
+        <ol class="quotes">
+          <li class="quote" id="q5"><span class="n">5</span><blockquote>“esos alimentos no llegan a su destino”</blockquote><a class="ts" href="#">37:19</a></li>
+          <li class="quote" id="q6"><span class="n">6</span><blockquote>“China no es comunista”</blockquote><a class="ts" href="#">41:02</a></li>
+        </ol>
+      </li>
+    </ol>
+  </aside>
+</div>
+
+<p class="frame-label" id="lib">2 · Library <span>— every channel with its progress, and the videos you can ask about</span></p>
+<div class="desktop lib">
+  <nav class="rail" aria-label="Workspace">
+    <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="4" width="24" height="18" rx="5" fill="#9c2f1f"/><path d="M7 10h12M7 14h8M7 18h10" stroke="#fbf8f3" stroke-width="2" stroke-linecap="round"/></svg>Tubelore</div>
+    <button class="ws-switch" type="button" aria-label="Switch workspace, current Phase 1 eval"><b>Phase 1 eval</b><small>739</small><span aria-hidden="true">⌄</span></button>
+    <div style="display:grid;gap:2px">
+      <a class="nav-link" href="#">Ask</a>
+      <a class="nav-link" href="#lib" aria-current="page">Library</a>
+    </div>
+    <div>
+      <p class="sec-h">Channels</p>
+      <ul class="chan-list">
+        <li><a class="chan" href="#" aria-current="true"><span class="av z" aria-hidden="true">Z</span><div><div class="row"><b>Zunzunegui</b><span>542/544</span></div><div class="bar"><i style="width:100%"></i></div></div></a></li>
+        <li><a class="chan" href="#"><span class="av t" aria-hidden="true">T</span><div><div class="row"><b>Tom Bidgood</b><span>197/197</span></div><div class="bar"><i style="width:100%"></i></div></div></a></li>
+      </ul>
+    </div>
+    <div class="rail-foot">
+      <div class="meter">42 of 50 free questions left today<div class="bar"><i style="width:84%"></i></div><a href="#">Use your own API key</a></div>
+      <div class="me"><span class="avatar" aria-hidden="true">BM</span>Bruno Mont</div>
+    </div>
+  </nav>
+
+  <section class="lib-main" aria-label="Library">
+    <header class="head">
+      <div><h1>Library</h1><p>739 of 741 videos ready to answer from · 2 channels</p></div>
+      <a class="btn" href="#">Ask about these videos</a>
+    </header>
+    <div class="lib-body">
+      <div class="chan-cards">
+        <button class="ccard" type="button" aria-pressed="true">
+          <span class="top"><span class="av z" aria-hidden="true">Z</span><span style="text-align:left"><b>Zunzunegui</b><small>@JMZunzu · channel</small></span></span>
+          <span class="bar"><i style="width:100%"></i></span>
+          <span class="facts"><span><span class="st ok">Up to date</span></span><span>542 indexed</span><span>2 without captions</span><span>checked 3 h ago · next in 21 h</span></span>
+        </button>
+        <button class="ccard" type="button" aria-pressed="false">
+          <span class="top"><span class="av t" aria-hidden="true">T</span><span style="text-align:left"><b>Tom Bidgood</b><small>@Tom.Bidgood · channel</small></span></span>
+          <span class="bar"><i style="width:100%"></i></span>
+          <span class="facts"><span><span class="st ok">Up to date</span></span><span>197 indexed</span><span>checked 3 h ago · next in 21 h</span></span>
+        </button>
+        <div class="ccard add">
+          <b style="font-size:14px">Add a channel, playlist or video</b>
+          <form onsubmit="return false"><label class="sr" for="add">Channel, playlist or video</label><input id="add" placeholder="@handle or YouTube URL"><button class="btn primary" type="submit">Add</button></form>
+        </div>
+      </div>
+
+      <div class="filters">
+        <label class="search"><span aria-hidden="true">⌕</span><span class="sr">Search titles</span><span>Search titles in Zunzunegui…</span></label>
+        <div class="chips" role="group" aria-label="Status">
+          <button class="chip" type="button" aria-pressed="true">All <small>544</small></button>
+          <button class="chip" type="button" aria-pressed="false">Indexed <small>542</small></button>
+          <button class="chip" type="button" aria-pressed="false">Pending <small>0</small></button>
+          <button class="chip" type="button" aria-pressed="false">No captions <small>2</small></button>
+          <button class="chip" type="button" aria-pressed="false">Failed <small>0</small></button>
+        </div>
+      </div>
+
+      <table class="videos">
+        <caption>Zunzunegui · newest first</caption>
+        <thead><tr><th scope="col">Video</th><th scope="col">Published</th><th scope="col">Length</th><th scope="col">Status</th><th scope="col"><span class="sr">Open</span></th></tr></thead>
+        <tbody>
+          <tr><td class="title"><b>El Cáucaso, el nuevo tablero</b></td><td class="num">Jan 12, 2026</td><td class="num">32:10</td><td><span class="pill ok">Indexed</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+          <tr><td class="title"><b>La OTAN frente a Rusia en 2025</b></td><td class="num">Feb 3, 2025</td><td class="num">41:55</td><td><span class="pill ok">Indexed</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+          <tr><td class="title"><b>¿China sigue siendo comunista? La verdad detrás de su revolución</b></td><td class="num">Nov 20, 2024</td><td class="num">48:31</td><td><span class="pill ok">Indexed</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+          <tr><td class="title"><b>Directo: preguntas y respuestas de noviembre</b></td><td class="num">Nov 8, 2024</td><td class="num">1:52:04</td><td><span class="pill none">No captions</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+          <tr><td class="title"><b>El muro de Berlín y el fracaso del comunismo</b></td><td class="num">Mar 9, 2024</td><td class="num">26:47</td><td><span class="pill ok">Indexed</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+          <tr><td class="title"><b>Rusia y la Iglesia ortodoxa</b></td><td class="num">Jun 14, 2024</td><td class="num">22:05</td><td><span class="pill ok">Indexed</span></td><td><a class="yt" href="#">Open on YouTube ↗</a></td></tr>
+        </tbody>
+      </table>
+      <div class="pager"><span>Showing 1–50 of 544</span><button class="btn" type="button">Load 50 more</button></div>
+    </div>
+  </section>
+</div>
+
+<p class="frame-label">3 · Mobile <span>— Ask and Library tabs under the workspace; grouped evidence scrolls sideways</span></p>
+<div class="board">
+  <div class="board-col">
+    <div class="phone">
+      <div class="m-top"><span class="icon" aria-hidden="true">☰</span><div class="t"><b>Phase 1 eval</b><small>42 of 50 free questions left</small></div><span class="avatar" aria-hidden="true">BM</span></div>
+      <div class="m-tabs" role="tablist"><span class="chip" aria-pressed="true" role="tab" aria-selected="true">Ask</span><span class="chip" role="tab" aria-selected="false">Library · 2 channels</span></div>
+      <div class="m-body">
+        <div class="q">por que el comunismo no funciona?</div>
+        <div class="answer"><p>Según los videos, el comunismo no funciona por estas razones:</p><ul><li><strong>Es violento y opresor.</strong> “acaba con toda libertad”<a class="ref" href="#">1</a></li><li><strong>Prohíbe salir del país.</strong> “prohibido salir del país”<a class="ref" href="#">3</a></li></ul></div>
+        <div class="m-row">
+          <div class="m-group"><b>El muro de Berlín y el fracaso del comunismo</b><span class="meta">Zunzunegui · 4 quotes</span><span class="qs"><a class="ts" href="#">1 · 15:22</a><a class="ts" href="#">2 · 15:24</a><a class="ts" href="#">3 · 15:37</a><a class="ts" href="#">4 · 15:44</a></span></div>
+          <div class="m-group"><b>¿China sigue siendo comunista?</b><span class="meta">Zunzunegui · 2 quotes</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="board-col">
+    <div class="phone">
+      <div class="m-top"><span class="icon" aria-hidden="true">☰</span><div class="t"><b>Phase 1 eval</b><small>739 videos · 2 channels</small></div><span class="avatar" aria-hidden="true">BM</span></div>
+      <div class="m-tabs" role="tablist"><span class="chip" role="tab" aria-selected="false">Ask</span><span class="chip" aria-pressed="true" role="tab" aria-selected="true">Library · 2 channels</span></div>
+      <div class="m-body">
+        <div class="m-row">
+          <span class="chip" aria-pressed="true">Zunzunegui <small>542/544</small></span>
+          <span class="chip">Tom Bidgood <small>197/197</small></span>
+        </div>
+        <div class="search" style="min-width:0"><span aria-hidden="true">⌕</span><span>Search titles…</span></div>
+        <div>
+          <div class="m-vid"><b>El Cáucaso, el nuevo tablero</b><span class="pill ok">Indexed</span><small>Jan 12, 2026 · 32:10</small></div>
+          <div class="m-vid"><b>La OTAN frente a Rusia en 2025</b><span class="pill ok">Indexed</span><small>Feb 3, 2025 · 41:55</small></div>
+          <div class="m-vid"><b>¿China sigue siendo comunista? La verdad detrás de su revolución</b><span class="pill ok">Indexed</span><small>Nov 20, 2024 · 48:31</small></div>
+          <div class="m-vid"><b>Directo: preguntas y respuestas de noviembre</b><span class="pill none">No captions</span><small>Nov 8, 2024 · 1:52:04</small></div>
+          <div class="m-vid"><b>El muro de Berlín y el fracaso del comunismo</b><span class="pill ok">Indexed</span><small>Mar 9, 2024 · 26:47</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="demo">Demo content: titles, dates, lengths and counts are illustrative. Published date, length and channel avatar depend on what the database stores (to confirm before implementation).</p>
+
+<script>
+  // Hovering or focusing a marker highlights its quote inside the grouped evidence card.
+  document.querySelectorAll('.desktop .ref[data-c]').forEach(function (ref) {
+    var q = document.getElementById('q' + ref.dataset.c);
+    function on() { ref.classList.add('on'); q && q.classList.add('on'); }
+    function off() { ref.classList.remove('on'); q && q.classList.remove('on'); }
+    ref.addEventListener('mouseenter', on); ref.addEventListener('focus', on);
+    ref.addEventListener('mouseleave', off); ref.addEventListener('blur', off);
+  });
+  document.querySelectorAll('[role=group] .chip, .ccard[aria-pressed]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var group = b.parentElement;
+      group.querySelectorAll('[aria-pressed]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    });
+  });
+</script>
+</body>
+</html>

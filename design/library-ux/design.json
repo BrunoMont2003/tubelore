@@ -1,0 +1,8 @@
+{
+  "title": "Channels, Markdown answers, grouped evidence and library",
+  "brief": "Follow-up to the Reading room redesign: see which YouTube channels are indexed (rail + Library view with per-video status), render answers as Markdown, and group evidence quotes by video with the channel name. Desktop chat, desktop Library, mobile Ask and Library. Demo content is illustrative.",
+  "feature": "odd/tasks/ux-library.md",
+  "artboards": [
+    { "file": "01-channels-and-library.html", "title": "Channels and library", "tradeoff": "Channels always visible in the rail and a dedicated Library view make coverage obvious; the rail grows with many channels (scrolls past ~8) and the library needs a new paged videos endpoint", "width": 1440, "height": 2800 }
+  ]
+}

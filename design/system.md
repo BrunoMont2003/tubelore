@@ -27,6 +27,10 @@ Source of truth: `apps/web/src/index.css` (`@theme`). Visual reference: `design/
 | `--color-busy` | `#b7791f` | Indexing progress and status dot (`apps/web/src/index.css`) |
 | `--color-danger` | `#a1261b` | Errors, destructive actions (`apps/web/src/index.css`) |
 | `--color-danger-soft` | `#fbe9e6` | Error backgrounds (`apps/web/src/index.css`) |
+| `--color-channel-1` | `#7c4a2d` | Channel avatar background, 1st source (`apps/web/src/index.css`) |
+| `--color-channel-2` | `#2f5d6b` | Channel avatar background, 2nd source (`apps/web/src/index.css`) |
+| `--color-channel-3` | `#5b4a7c` | Channel avatar background, 3rd source (`apps/web/src/index.css`) |
+| `--color-channel-4` | `#4f5d2f` | Channel avatar background, 4th source, then repeat (`apps/web/src/index.css`) |
 
 ## Typography
 
