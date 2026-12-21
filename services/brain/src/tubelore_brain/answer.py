@@ -4,6 +4,10 @@ The model cites as `[[n: "exact quote"]]`, `n` being the 1-based index of a cont
 Raw markers never reach the user: a verified marker becomes an inline `[k]` reference plus a
 `citation` event, an unverifiable or unterminated one is removed and counted, together with
 the space that led into it (so `claim [[..]].` reads `claim.`, not `claim .`).
+
+Two looser forms are accepted: a bare reference `[[n]]` (also `[[n], [m]]`, `[[n, m]]`) reuses
+the number of a citation this answer already emitted from chunk n, and a quote joining passages
+with `...`, `…` or `", "` is verified one passage at a time.
 """
 
 import re
@@ -89,6 +93,23 @@ _MARKER = re.compile(r"\[\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]\]",
 _ITEM = r"\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]"
 _ITEM_RE = re.compile(_ITEM, re.DOTALL)
 _GROUP = re.compile(rf"\[\s*{_ITEM}(?:\s*[,;]\s*{_ITEM})+\s*\]", re.DOTALL)
+# Bare references to chunks: [[n]], [[n, m]], [[n], [m]] (`,` or `;` between items).
+_BARE_ITEM = r"\[\s*\d+\s*\]"
+_BARE = re.compile(
+    rf"\[\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]\]|\[\s*{_BARE_ITEM}(?:\s*[,;]\s*{_BARE_ITEM})+\s*\]",
+    re.DOTALL,
+)
+# Joins inside one quote: an ellipsis, or the quote marks of `"a", "b"`.
+_QUOTE_JOIN = re.compile(r"\s*(?:\.{3}|…)\s*|[\"“”«»]\s*,\s*[\"“”«»]")
+MIN_PART_WORDS = 4
+
+
+def split_quote(quote: str) -> list[str]:
+    """Passages of a quote that joins several; a quote with no join is returned whole."""
+    parts = [p.strip() for p in _QUOTE_JOIN.split(quote)]
+    if len(parts) == 1:
+        return [quote]
+    return [p for p in parts if len(p.split()) >= MIN_PART_WORDS]
 
 
 def build_messages(
@@ -105,6 +126,7 @@ def build_messages(
 class Marker:
     n: int | None  # None: marker-shaped but malformed
     quote: str
+    bare: bool = False  # `[[n]]`: points back at chunk n without quoting it
 
 
 class MarkerParser:
@@ -154,6 +176,9 @@ class MarkerParser:
                     self._buf = data
                 break
             raw, data = data[: end + 2], data[end + 2 :]
+            if _BARE.fullmatch(raw):
+                out.extend(Marker(int(n), "", bare=True) for n in re.findall(r"\d+", raw))
+                continue
             if _GROUP.fullmatch(raw):
                 out.extend(Marker(int(n), q) for n, q in _ITEM_RE.findall(raw[1:-1]))
                 continue
@@ -195,6 +220,7 @@ async def stream_answer(
     """
     parser = MarkerParser()
     numbers: dict[tuple[str, int], int] = {}
+    chunk_numbers: dict[int, int] = {}  # chunk index -> first citation number emitted from it
     dropped = 0
     usage: dict[str, Any] | None = None
     # Trailing whitespace is held back until the next piece shows whether it leads into a
@@ -222,20 +248,39 @@ async def stream_answer(
                 events.extend(text_event(piece))
                 continue
             chunk = chunks[piece.n - 1] if piece.n and 1 <= piece.n <= len(chunks) else None
-            citation = verify(piece.quote, chunk) if chunk else None
-            if citation is None:
+            rendered: list[int] = []
+            failed: list[Marker] = []
+            if piece.bare:
+                if chunk is not None and piece.n in chunk_numbers:
+                    rendered.append(chunk_numbers[piece.n])
+                else:
+                    failed.append(piece)
+            else:
+                parts = split_quote(piece.quote)
+                if not parts:  # a joined quote with no passage long enough to check
+                    failed.append(piece)
+                for part in parts:
+                    citation = verify(part, chunk) if chunk else None
+                    if citation is None:
+                        failed.append(piece if part == piece.quote else Marker(piece.n, part))
+                        continue
+                    key = (citation.chunk_id, int(citation.start_s))
+                    if key not in numbers:
+                        numbers[key] = len(numbers) + 1
+                        events.append(("citation", _citation_event(numbers[key], citation, chunk)))
+                    chunk_numbers.setdefault(piece.n, numbers[key])
+                    if numbers[key] not in rendered:
+                        rendered.append(numbers[key])
+            for marker in failed:
                 dropped += 1
-                after_drop = True
                 if on_dropped is not None:
-                    on_dropped(piece)
+                    on_dropped(marker)
+            if not rendered:
+                after_drop = True
                 continue
-            key = (citation.chunk_id, int(citation.start_s))
-            if key not in numbers:
-                numbers[key] = len(numbers) + 1
-                events.append(("citation", _citation_event(numbers[key], citation, chunk)))
             if held:
                 events.append(("token", {"text": held}))
-            events.append(("token", {"text": f"[{numbers[key]}]"}))
+            events.append(("token", {"text": "".join(f"[{k}]" for k in rendered)}))
             held, after_drop = "", False
         return events
 
