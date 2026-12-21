@@ -10,7 +10,7 @@ import { byokUnavailable, listProviders, parseApiKeyInput } from "./byok.js";
 import type { KeyCipher } from "./crypto.js";
 import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
-import type { WorkspaceRepository } from "./repository.js";
+import type { VideoQuery, VideoState, WorkspaceRepository } from "./repository.js";
 import type { UsageRepository } from "./usage.js";
 import { newLinkToken, hashLinkToken, type TelegramService } from "./telegram/service.js";
 import type { TelegramRepository } from "./telegram/repository.js";
@@ -42,6 +42,10 @@ export interface AppDeps {
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_NAME_CHARS = 80;
+const MAX_VIDEO_QUERY_CHARS = 200;
+const VIDEO_STATES: readonly VideoState[] = ["indexed", "pending", "no_captions", "failed"];
+const DEFAULT_VIDEO_LIMIT = 50;
+const MAX_VIDEO_LIMIT = 100;
 const LINK_TOKEN_TTL_MS = 10 * 60_000;
 const telegramUnavailable = { error: "telegram_unavailable", message: "Telegram is not enabled on this server" };
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -55,6 +59,36 @@ function parseName(input: unknown): { ok: true; name: string } | { ok: false; me
     return { ok: false, message: `name must be between 1 and ${MAX_NAME_CHARS} characters` };
   }
   return { ok: true, name: trimmed };
+}
+
+function parseVideoQuery(query: Record<string, string>): { ok: true; query: VideoQuery } | { ok: false; message: string } {
+  const result: VideoQuery = { limit: DEFAULT_VIDEO_LIMIT, offset: 0 };
+  if (query.state !== undefined) {
+    if (!VIDEO_STATES.includes(query.state as VideoState)) {
+      return { ok: false, message: `state must be one of: ${VIDEO_STATES.join(", ")}` };
+    }
+    result.state = query.state as VideoState;
+  }
+  const q = query.q?.trim();
+  if (q !== undefined && q.length > MAX_VIDEO_QUERY_CHARS) {
+    return { ok: false, message: `q must be at most ${MAX_VIDEO_QUERY_CHARS} characters` };
+  }
+  if (q) result.q = q;
+  if (query.limit !== undefined) {
+    const limit = /^\d+$/.test(query.limit) ? Number(query.limit) : NaN;
+    if (!(limit >= 1 && limit <= MAX_VIDEO_LIMIT)) {
+      return { ok: false, message: `limit must be an integer between 1 and ${MAX_VIDEO_LIMIT}` };
+    }
+    result.limit = limit;
+  }
+  if (query.offset !== undefined) {
+    if (!/^\d+$/.test(query.offset) || !Number.isSafeInteger(Number(query.offset))) {
+      return { ok: false, message: "offset must be an integer greater than or equal to 0" };
+    }
+    result.offset = Number(query.offset);
+  }
+  if (query.source !== undefined) result.source = query.source;
+  return { ok: true, query: result };
 }
 
 export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = () => new Date(), corsOrigin, trustedOrigin, telegram }: AppDeps): Hono {
@@ -205,6 +239,16 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     const workspaceId = c.req.param("id");
     if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
     return c.json(await repo.listSources(c.var.user.id, workspaceId));
+  });
+
+  v1.get("/workspaces/:id/videos", async (c) => {
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const parsed = parseVideoQuery(c.req.query());
+    if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
+    const page = await repo.listVideos(c.var.user.id, workspaceId, parsed.query);
+    if (!page) return c.json(notFound, 404);
+    return c.json(page);
   });
 
   v1.post("/workspaces/:id/sources", async (c) => {

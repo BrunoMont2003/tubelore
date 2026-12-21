@@ -17,6 +17,7 @@ const repo: WorkspaceRepository = {
   listWorkspaces: async () => [],
   workspaceExists: async () => false,
   listSources: async () => [],
+  listVideos: async () => null,
   createWorkspace: async () => {
     throw new Error("unused");
   },

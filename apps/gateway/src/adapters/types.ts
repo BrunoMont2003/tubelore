@@ -5,6 +5,10 @@ export interface Citation {
   quote: string;
   start_s: number;
   url: string;
+  /** Title of the workspace source the video belongs to; added by the brain, passed through unchanged. */
+  channel?: string | null;
+  /** ISO 8601 publication date of the video. */
+  published_at?: string | null;
 }
 
 export type Usage = Record<string, unknown>;
