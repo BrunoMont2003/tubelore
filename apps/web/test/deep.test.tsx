@@ -61,7 +61,9 @@ const step = (tool: string, input: string) => `event: step\ndata: ${JSON.stringi
 const tok = (text: string) => `event: token\ndata: ${JSON.stringify({ text })}\n\n`;
 
 async function ask(question: string) {
-  fireEvent.change(await screen.findByLabelText("Question"), { target: { value: question } });
+  // The question box and Send stay disabled until the workspace list loads.
+  await screen.findByLabelText("Workspace");
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: question } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(streams.length).toBeGreaterThan(0));
 }
