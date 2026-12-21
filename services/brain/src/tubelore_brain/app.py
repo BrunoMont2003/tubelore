@@ -60,6 +60,13 @@ from tubelore_brain.retrieval import hybrid_search
 from tubelore_brain.router import OwnerBudget, Router, TokenWindow
 
 log = logging.getLogger("tubelore_brain")
+# uvicorn configures only its own loggers and leaves the root at WARNING, which would hide the
+# brain's INFO lines (`llm route=...`). Give the package its own stderr handler once.
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
 
 # Default shipped in tubelore_core config; never a valid credential.
 PLACEHOLDER_TOKEN = "change-me"
