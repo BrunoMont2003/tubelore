@@ -5,7 +5,7 @@ import type { Citation } from "../adapters/types.js";
 import type { AnswerFailure, AnswerService } from "../answer.js";
 import type { WorkspaceRepository } from "../repository.js";
 import type { TelegramApi } from "./api.js";
-import { MAX_MESSAGE_CHARS, buildFinalParts, htmlParts } from "./format.js";
+import { MAX_MESSAGE_CHARS, buildFinalParts, escapeHtml, htmlParts } from "./format.js";
 import type { TelegramRepository } from "./repository.js";
 
 export interface Clock {
@@ -279,9 +279,11 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
 
       let text = "";
       const citations: Citation[] = [];
+      let notice = "";
       for await (const event of result.events) {
         if (event.type === "error") return await fail(SORRY);
         if (event.type === "citation") citations.push(event.citation);
+        if (event.type === "notice") notice = event.message.trim();
         if (event.type !== "token") continue;
         endTyping();
         text += event.text;
@@ -293,7 +295,14 @@ export function createTelegramService(deps: TelegramServiceDeps): TelegramServic
       }
       if (text.trim() === "") return await fail(SORRY);
 
-      const [first = "", ...rest] = buildFinalParts(text, citations);
+      const finalParts = buildFinalParts(text, citations);
+      if (notice !== "") {
+        const line = `<i>${escapeHtml(notice)}</i>`;
+        const withNotice = `${finalParts.at(-1)}\n\n${line}`;
+        if (withNotice.length <= MAX_MESSAGE_CHARS) finalParts[finalParts.length - 1] = withNotice;
+        else finalParts.push(line.slice(0, MAX_MESSAGE_CHARS));
+      }
+      const [first = "", ...rest] = finalParts;
       if (first !== shown) {
         const wait = MIN_EDIT_INTERVAL_MS - (clock.now() - lastEditAt);
         if (wait > 0) await clock.sleep(wait);
