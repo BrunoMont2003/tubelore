@@ -83,6 +83,27 @@ describe("SourcesPanel", () => {
     expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
   });
 
+  describe("status label", () => {
+    it("says Indexing while videos are pending", () => {
+      render(<SourcesPanel sources={[source()]} />);
+      expect(screen.getByText("Indexing")).toBeInTheDocument();
+      expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+    });
+
+    it("says Up to date when nothing is pending and it has synced", () => {
+      render(<SourcesPanel sources={[source({ videos_pending: 0 })]} />);
+      expect(screen.getByText("Up to date")).toBeInTheDocument();
+      expect(screen.queryByText("Indexing")).not.toBeInTheDocument();
+    });
+
+    it("shows neither label before the first check", () => {
+      render(<SourcesPanel sources={[source({ last_synced_at: null, next_sync_at: null, videos_pending: 0 })]} />);
+      expect(screen.queryByText("Up to date")).not.toBeInTheDocument();
+      expect(screen.queryByText("Indexing")).not.toBeInTheDocument();
+      expect(screen.getByText("Waiting for the first check")).toBeInTheDocument();
+    });
+  });
+
   describe("sync status", () => {
     const now = () => new Date("2026-12-13T17:00:00.000Z");
 

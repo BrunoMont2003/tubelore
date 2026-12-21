@@ -3,7 +3,7 @@ import { getTelegram, linkTelegram, TelegramUnavailableError, UnauthorizedError,
 import { openBlankTab } from "../lib/navigate";
 import type { TelegramStatus } from "../lib/types";
 
-const BUTTON = "rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50";
+const BUTTON = "rounded-[10px] border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink-2 hover:bg-paper-hover";
 
 /** Settings block to link or unlink the Telegram bot; the status refreshes when the window regains focus. */
 export function TelegramSection({ onExpired }: { onExpired: () => void }) {
@@ -82,18 +82,18 @@ export function TelegramSection({ onExpired }: { onExpired: () => void }) {
   }
 
   return (
-    <section aria-labelledby="telegram-title" className="space-y-3 border-t border-slate-200 pt-4">
-      <h3 id="telegram-title" className="text-sm font-semibold text-slate-800">
+    <section aria-labelledby="telegram-title" className="space-y-3 border-t border-line pt-4">
+      <h3 id="telegram-title" className="font-serif text-base font-semibold text-ink">
         Telegram
       </h3>
       {unavailable ? (
-        <p className="text-sm text-slate-600">Telegram is not enabled on this server.</p>
+        <p className="text-sm text-ink-2">Telegram is not enabled on this server.</p>
       ) : (
         <>
           {status === null ? (
-            !error && <p className="text-sm text-slate-500">Loading…</p>
+            !error && <p className="text-sm text-muted">Loading…</p>
           ) : status.linked ? (
-            <div className="flex items-center justify-between gap-3 rounded bg-slate-50 px-3 py-2 text-sm">
+            <div className="flex items-center justify-between gap-3 rounded-[10px] border border-line bg-paper-2 px-3 py-2 text-sm text-ink">
               <span>
                 {status.username ? `@${status.username}` : "Telegram account"} ·{" "}
                 {status.workspace ? `answering from ${status.workspace.name}` : "no workspace selected"}
@@ -102,30 +102,30 @@ export function TelegramSection({ onExpired }: { onExpired: () => void }) {
                 type="button"
                 onClick={disconnect}
                 disabled={busy}
-                className="rounded border border-slate-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+                className="rounded-[8px] border border-danger bg-surface px-2 py-1 text-xs text-danger hover:bg-danger-soft disabled:opacity-50"
               >
                 Disconnect
               </button>
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-sm text-slate-600">Ask your workspaces from Telegram in a private chat with the bot.</p>
+              <p className="text-sm text-ink-2">Ask your workspaces from Telegram in a private chat with the bot.</p>
               <button type="button" onClick={connect} disabled={busy} className={`${BUTTON} disabled:opacity-50`}>
                 Connect Telegram
               </button>
               {blockedUrl && (
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-ink-2">
                   Your browser blocked the new tab.{" "}
-                  <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">
+                  <a href={blockedUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">
                     Open Telegram
                   </a>
                 </p>
               )}
-              {expiryNote && <p className="text-sm text-slate-500">The link expires in 10 minutes.</p>}
+              {expiryNote && <p className="text-sm text-muted">The link expires in 10 minutes.</p>}
             </div>
           )}
           {error && (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm text-danger">
               {error}
             </p>
           )}
