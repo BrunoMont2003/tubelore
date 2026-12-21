@@ -133,7 +133,7 @@ describe("notice note", () => {
     const note = await screen.findByText(MESSAGE);
     const answer = await screen.findByText("Answer");
     expect(note.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(note.className).toContain("amber");
+    expect(note.className).toContain("warn");
     s.close();
   });
 
