@@ -27,11 +27,46 @@ export interface SourceProgress {
   next_sync_at: string | null;
 }
 
+export type VideoState = "indexed" | "pending" | "no_captions" | "failed";
+
+export interface LibraryVideo {
+  id: string;
+  youtube_id: string;
+  title: string | null;
+  published_at: string | null;
+  duration_s: number | null;
+  /** Public state; pending covers the DB states pending, captions and cleaned. */
+  state: VideoState;
+  /** The caller's workspace sources that contain the video. */
+  source_ids: string[];
+  url: string;
+}
+
+export interface VideoQuery {
+  /** Source of this workspace; anything else makes the listing null. */
+  source?: string;
+  state?: VideoState;
+  /** Title substring, matched case-insensitively and literally. */
+  q?: string;
+  limit: number;
+  offset: number;
+}
+
+export interface VideoPage {
+  videos: LibraryVideo[];
+  /** Videos matching every filter. */
+  total: number;
+  /** Per-state totals under `source` and `q`, ignoring `state`. */
+  counts: { all: number; indexed: number; pending: number; no_captions: number; failed: number };
+}
+
 /** Every method is scoped to `ownerId`: workspaces the caller does not own behave as if they did not exist. */
 export interface WorkspaceRepository {
   listWorkspaces(ownerId: string): Promise<WorkspaceSummary[]>;
   workspaceExists(ownerId: string, id: string): Promise<boolean>;
   listSources(ownerId: string, workspaceId: string): Promise<SourceProgress[]>;
+  /** Null when the caller does not own the workspace or `query.source` is not one of its sources. */
+  listVideos(ownerId: string, workspaceId: string, query: VideoQuery): Promise<VideoPage | null>;
   createWorkspace(ownerId: string, name: string): Promise<WorkspaceSummary>;
   /** Null when the caller does not own the workspace; `created` is false when the source already existed. */
   addSource(
@@ -107,6 +142,56 @@ export function createPgRepository(
     async listSources(ownerId, workspaceId) {
       if (!(await owns(sql, ownerId, workspaceId))) return [];
       return progress(sql, sql`s.workspace_id = ${workspaceId}`);
+    },
+    async listVideos(ownerId, workspaceId, query) {
+      if (!(await owns(sql, ownerId, workspaceId))) return null;
+      if (query.source !== undefined) {
+        if (!UUID.test(query.source)) return null;
+        const found = await sql`select 1 from sources where id = ${query.source} and workspace_id = ${workspaceId}`;
+        if (found.length === 0) return null;
+      }
+      const inSource =
+        query.source === undefined ? sql`` : sql`and s.id = ${query.source}`;
+      const titleMatch =
+        query.q === undefined ? sql`` : sql`and v.title ilike ${"%" + query.q.replace(/[\\%_]/g, "\\$&") + "%"}`;
+      // One row per video; public_state folds the three in-progress DB states into pending.
+      const visible = sql`
+        select v.id, v.youtube_id, v.title, v.published_at, v.duration_s,
+               case when v.state in ('pending', 'captions', 'cleaned') then 'pending' else v.state end as public_state,
+               (select array_agg(s.id order by s.created_at, s.youtube_ref)
+                  from source_videos sv2 join sources s on s.id = sv2.source_id
+                 where sv2.video_id = v.id and s.workspace_id = ${workspaceId}) as source_ids
+        from videos v
+        where exists (
+          select 1 from source_videos sv join sources s on s.id = sv.source_id
+          where sv.video_id = v.id and s.workspace_id = ${workspaceId} ${inSource}) ${titleMatch}`;
+      const stateMatch = query.state === undefined ? sql`` : sql`where public_state = ${query.state}`;
+      const [rows, [counted]] = await Promise.all([
+        sql<(Omit<LibraryVideo, "url" | "state" | "published_at"> & { public_state: VideoState; published_at: Date | null })[]>`
+          with visible as (${visible})
+          select * from visible ${stateMatch}
+          order by published_at desc nulls last, title, id
+          limit ${query.limit} offset ${query.offset}`,
+        sql<{ all: number; indexed: number; pending: number; no_captions: number; failed: number }[]>`
+          with visible as (${visible})
+          select count(*)::int as "all",
+                 count(*) filter (where public_state = 'indexed')::int as indexed,
+                 count(*) filter (where public_state = 'pending')::int as pending,
+                 count(*) filter (where public_state = 'no_captions')::int as no_captions,
+                 count(*) filter (where public_state = 'failed')::int as failed
+          from visible`,
+      ]);
+      const counts = counted!;
+      return {
+        videos: rows.map(({ public_state, published_at, ...v }) => ({
+          ...v,
+          published_at: published_at ? published_at.toISOString() : null,
+          state: public_state,
+          url: `https://www.youtube.com/watch?v=${v.youtube_id}`,
+        })),
+        total: query.state === undefined ? counts.all : counts[query.state],
+        counts,
+      };
     },
     async createWorkspace(ownerId, name) {
       const [row] = await sql<{ id: string }[]>`

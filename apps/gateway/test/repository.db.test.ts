@@ -193,4 +193,142 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
     expect(await repo.listSources(a, wsA)).toEqual([]);
     expect(await repo.removeSource(a, wsA, src!.id)).toBe(false);
   });
+  describe("listVideos", () => {
+    let ws = "";
+    let other = "";
+    let channel = "";
+    let playlist = "";
+    let foreignSource = "";
+    const ids: Record<string, string> = {};
+    const PAGE = { limit: 50, offset: 0 };
+
+    async function video(name: string, state: string, title: string | null, publishedAt: string | null, sources: string[]) {
+      const v = one(await sql<{ id: string }[]>`
+        insert into videos (youtube_id, state, title, published_at, duration_s)
+        values (${"repodbtestlib" + name}, ${state}, ${title}, ${publishedAt}, 100) returning id`);
+      ids[name] = v.id;
+      for (const source of sources) await sql`insert into source_videos (source_id, video_id) values (${source}, ${v.id})`;
+    }
+    const names = (page: { videos: { id: string }[] } | null) =>
+      page!.videos.map((v) => Object.keys(ids).find((k) => ids[k] === v.id));
+
+    beforeAll(async () => {
+      ws = (await repo.createWorkspace(a, "repo-db-test library")).id;
+      other = (await repo.createWorkspace(b, "repo-db-test library other")).id;
+      channel = one(await sql<{ id: string }[]>`
+        insert into sources (workspace_id, kind, youtube_ref, title) values (${ws}, 'channel', '@RepoLibChan', 'Lib channel') returning id`).id;
+      playlist = one(await sql<{ id: string }[]>`
+        insert into sources (workspace_id, kind, youtube_ref) values (${ws}, 'playlist', 'PLrepolib') returning id`).id;
+      foreignSource = one(await sql<{ id: string }[]>`
+        insert into sources (workspace_id, kind, youtube_ref) values (${other}, 'channel', '@RepoLibOther') returning id`).id;
+      await video("01", "indexed", "Alpha", "2026-03-01T00:00:00Z", [channel, playlist, foreignSource]);
+      await video("02", "pending", "Delta", "2026-02-01T00:00:00Z", [channel]);
+      await video("03", "captions", "Beta", null, [channel]);
+      await video("04", "cleaned", "Zed", "2026-03-01T00:00:00Z", [channel]);
+      await video("05", "no_captions", "100%_done", "2026-01-01T00:00:00Z", [playlist]);
+      await video("06", "failed", "Gamma", null, [playlist]);
+      await video("07", "indexed", null, "2025-12-01T00:00:00Z", [channel]);
+      await video("08", "indexed", "Not mine", "2026-04-01T00:00:00Z", [foreignSource]);
+    });
+
+    it("lists each video once with the contract shape, ordered by date desc, nulls last, then title", async () => {
+      const page = await repo.listVideos(a, ws, PAGE);
+      expect(names(page)).toEqual(["01", "04", "02", "05", "07", "03", "06"]);
+      expect(page!.total).toBe(7);
+      expect(page!.videos[0]).toEqual({
+        id: ids["01"],
+        youtube_id: "repodbtestlib01",
+        title: "Alpha",
+        published_at: "2026-03-01T00:00:00.000Z",
+        duration_s: 100,
+        state: "indexed",
+        source_ids: [channel, playlist],
+        url: "https://www.youtube.com/watch?v=repodbtestlib01",
+      });
+      expect(page!.videos[5]).toMatchObject({ title: "Beta", published_at: null });
+      expect(page!.videos[4]).toMatchObject({ title: null });
+    });
+
+    it("lists only this workspace's sources in source_ids", async () => {
+      const page = await repo.listVideos(a, ws, PAGE);
+      expect(page!.videos.flatMap((v) => v.source_ids)).not.toContain(foreignSource);
+      expect(names(page)).not.toContain("08");
+      const theirs = await repo.listVideos(b, other, PAGE);
+      expect(names(theirs)).toEqual(["08", "01"]);
+      expect(theirs!.videos[1]!.source_ids).toEqual([foreignSource]);
+    });
+
+    it("maps pending, captions and cleaned to pending and counts every state", async () => {
+      const page = await repo.listVideos(a, ws, PAGE);
+      const state = (n: string) => page!.videos.find((v) => v.id === ids[n])!.state;
+      expect([state("02"), state("03"), state("04"), state("05"), state("06"), state("07")]).toEqual([
+        "pending", "pending", "pending", "no_captions", "failed", "indexed",
+      ]);
+      expect(page!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1 });
+    });
+
+    it("filters by state; counts and the other states ignore the state filter", async () => {
+      const pending = await repo.listVideos(a, ws, { ...PAGE, state: "pending" });
+      expect(names(pending)).toEqual(["04", "02", "03"]);
+      expect(pending!.total).toBe(3);
+      expect(pending!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1 });
+      const failed = await repo.listVideos(a, ws, { ...PAGE, state: "failed" });
+      expect(names(failed)).toEqual(["06"]);
+      expect(failed!.total).toBe(1);
+    });
+
+    it("filters by source of this workspace, counting only that source", async () => {
+      const page = await repo.listVideos(a, ws, { ...PAGE, source: playlist });
+      expect(names(page)).toEqual(["01", "05", "06"]);
+      expect(page!.total).toBe(3);
+      expect(page!.counts).toEqual({ all: 3, indexed: 1, pending: 0, no_captions: 1, failed: 1 });
+      const none = await repo.listVideos(a, ws, { ...PAGE, source: playlist, state: "pending" });
+      expect(none!.videos).toEqual([]);
+      expect(none!.total).toBe(0);
+      expect(none!.counts.all).toBe(3);
+    });
+
+    it("returns null for a source of another workspace, an unknown or a non-uuid source", async () => {
+      expect(await repo.listVideos(a, ws, { ...PAGE, source: foreignSource })).toBeNull();
+      expect(await repo.listVideos(a, ws, { ...PAGE, source: MISSING })).toBeNull();
+      expect(await repo.listVideos(a, ws, { ...PAGE, source: "nope" })).toBeNull();
+    });
+
+    it("returns null for a foreign, unowned, unknown or non-uuid workspace", async () => {
+      expect(await repo.listVideos(b, ws, PAGE)).toBeNull();
+      expect(await repo.listVideos(a, unowned, PAGE)).toBeNull();
+      expect(await repo.listVideos(a, MISSING, PAGE)).toBeNull();
+      expect(await repo.listVideos(a, "nope", PAGE)).toBeNull();
+    });
+
+    it("matches q on the title case-insensitively and applies it to the counts", async () => {
+      const page = await repo.listVideos(a, ws, { ...PAGE, q: "ALPH" });
+      expect(names(page)).toEqual(["01"]);
+      expect(page!.counts).toEqual({ all: 1, indexed: 1, pending: 0, no_captions: 0, failed: 0 });
+      const withState = await repo.listVideos(a, ws, { ...PAGE, q: "a", state: "failed" });
+      expect(names(withState)).toEqual(["06"]);
+      expect(withState!.counts.all).toBe(4);
+    });
+
+    it("treats % and _ in q literally", async () => {
+      expect(names(await repo.listVideos(a, ws, { ...PAGE, q: "%" }))).toEqual(["05"]);
+      expect(names(await repo.listVideos(a, ws, { ...PAGE, q: "_d" }))).toEqual(["05"]);
+      expect(names(await repo.listVideos(a, ws, { ...PAGE, q: "0%_" }))).toEqual(["05"]);
+      expect(names(await repo.listVideos(a, ws, { ...PAGE, q: "\\" }))).toEqual([]);
+      expect((await repo.listVideos(a, ws, { ...PAGE, q: "zzz" }))!.total).toBe(0);
+    });
+
+    it("pages with limit and offset while total and counts stay whole", async () => {
+      const first = await repo.listVideos(a, ws, { limit: 3, offset: 0 });
+      const second = await repo.listVideos(a, ws, { limit: 3, offset: 3 });
+      const past = await repo.listVideos(a, ws, { limit: 3, offset: 30 });
+      expect(names(first)).toEqual(["01", "04", "02"]);
+      expect(names(second)).toEqual(["05", "07", "03"]);
+      expect(past!.videos).toEqual([]);
+      for (const p of [first, second, past]) {
+        expect(p!.total).toBe(7);
+        expect(p!.counts.all).toBe(7);
+      }
+    });
+  });
 });

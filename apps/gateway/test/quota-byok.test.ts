@@ -17,6 +17,7 @@ const repo: WorkspaceRepository = {
   listWorkspaces: async () => [],
   workspaceExists: async (owner, id) => owner === USER.id && id === WS,
   listSources: async () => [],
+  listVideos: async () => null,
   createWorkspace: async (_o, name) => ({ id: WS, name, videos_indexed: 0 }),
   addSource: async () => null,
   removeSource: async () => true,

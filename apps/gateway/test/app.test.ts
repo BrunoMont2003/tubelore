@@ -3,7 +3,7 @@ import { createApp } from "../src/app.js";
 import { quotaDeps } from "./fakes.js";
 import { createBrainClient, type BrainClient } from "../src/brain/client.js";
 import type { AuthGateway, AuthUser } from "../src/auth.js";
-import type { SourceProgress, WorkspaceRepository } from "../src/repository.js";
+import type { SourceProgress, VideoPage, WorkspaceRepository } from "../src/repository.js";
 
 const TRUSTED = "http://localhost:5173";
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -30,12 +30,32 @@ const SOURCES: SourceProgress[] = [
 const USER: AuthUser = { id: "22222222-2222-4222-8222-222222222222", email: "ana@example.com", name: "Ana" };
 const OTHER_WS = "44444444-4444-4444-8444-444444444444";
 
+const SOURCE_ID = SOURCES[0]!.id;
+const VIDEO_PAGE: VideoPage = {
+  videos: [
+    {
+      id: "77777777-7777-4777-8777-777777777777",
+      youtube_id: "kIMoP25meEo",
+      title: "El muro de Berlín",
+      published_at: "2026-11-02T00:00:00.000Z",
+      duration_s: 1234,
+      state: "indexed",
+      source_ids: [SOURCE_ID],
+      url: "https://www.youtube.com/watch?v=kIMoP25meEo",
+    },
+  ],
+  total: 1,
+  counts: { all: 3, indexed: 1, pending: 1, no_captions: 1, failed: 0 },
+};
+
 // In-memory repo: USER owns WS only; OTHER_WS exists but belongs to someone else.
 const repo: WorkspaceRepository = {
   listWorkspaces: async (owner) => (owner === USER.id ? [{ id: WS, name: "Demo", videos_indexed: 3 }] : []),
   workspaceExists: async (owner, id) => owner === USER.id && id === WS,
   listSources: async (owner, id) => (owner === USER.id && id === WS ? SOURCES : []),
   createWorkspace: async (_owner, name) => ({ id: "55555555-5555-4555-8555-555555555555", name, videos_indexed: 0 }),
+  listVideos: async (owner, id, query) =>
+    owner === USER.id && id === WS && (query.source === undefined || query.source === SOURCE_ID) ? VIDEO_PAGE : null,
   addSource: async () => ({ created: true, source: SOURCES[0]! }),
   removeSource: async () => true,
 };
@@ -104,6 +124,82 @@ describe("GET /v1/workspaces/:id/sources", () => {
     expect(await res.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
     expect(listSources).not.toHaveBeenCalled();
   });
+});
+
+describe("GET /v1/workspaces/:id/videos", () => {
+  const build = (over: Partial<WorkspaceRepository> = {}) =>
+    createApp({ ...quotaDeps(), auth: signedIn, repo: { ...repo, ...over }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: "*" });
+  const get = (app: ReturnType<typeof createApp>, query = "", id = WS) => app.request(`/v1/workspaces/${id}/videos${query}`);
+  const NOT_FOUND = { error: "workspace_not_found", message: "Workspace not found" };
+
+  it("returns the page with the default paging", async () => {
+    const listVideos = vi.fn(repo.listVideos);
+    const res = await get(build({ listVideos }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(VIDEO_PAGE);
+    expect(listVideos).toHaveBeenCalledWith(USER.id, WS, { limit: 50, offset: 0 });
+  });
+
+  it("passes source, state, trimmed q, limit and offset to the repo", async () => {
+    const listVideos = vi.fn(repo.listVideos);
+    const res = await get(build({ listVideos }), `?source=${SOURCE_ID}&state=no_captions&q=%20muro%20&limit=100&offset=20`);
+    expect(res.status).toBe(200);
+    expect(listVideos).toHaveBeenCalledWith(USER.id, WS, { source: SOURCE_ID, state: "no_captions", q: "muro", limit: 100, offset: 20 });
+  });
+
+  it("treats a blank q as no filter", async () => {
+    const listVideos = vi.fn(repo.listVideos);
+    await get(build({ listVideos }), "?q=%20%20");
+    expect(listVideos).toHaveBeenCalledWith(USER.id, WS, { limit: 50, offset: 0 });
+  });
+
+  it("accepts a q of exactly 200 characters", async () => {
+    const res = await get(build(), `?q=${"a".repeat(200)}`);
+    expect(res.status).toBe(200);
+  });
+
+  for (const [name, id] of [
+    ["foreign", OTHER_WS],
+    ["unknown", "66666666-6666-4666-8666-666666666666"],
+    ["non-uuid", "nope"],
+  ] as const) {
+    it(`404 on a ${name} workspace without listing videos`, async () => {
+      const listVideos = vi.fn(repo.listVideos);
+      const res = await get(build({ listVideos }), "", id);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual(NOT_FOUND);
+      expect(listVideos).not.toHaveBeenCalled();
+    });
+  }
+
+  it("404 like the workspace on a source of another workspace or a non-uuid source", async () => {
+    for (const source of ["99999999-9999-4999-8999-999999999999", "nope"]) {
+      const res = await get(build(), `?source=${source}`);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual(NOT_FOUND);
+    }
+  });
+
+  const invalid: Array<[string, string, string]> = [
+    ["state outside the four values", "?state=cleaned", "state must be one of: indexed, pending, no_captions, failed"],
+    ["empty state", "?state=", "state must be one of: indexed, pending, no_captions, failed"],
+    ["q over 200 characters", `?q=${"a".repeat(201)}`, "q must be at most 200 characters"],
+    ["limit 0", "?limit=0", "limit must be an integer between 1 and 100"],
+    ["limit 101", "?limit=101", "limit must be an integer between 1 and 100"],
+    ["limit not a number", "?limit=abc", "limit must be an integer between 1 and 100"],
+    ["limit fractional", "?limit=1.5", "limit must be an integer between 1 and 100"],
+    ["negative offset", "?offset=-1", "offset must be an integer greater than or equal to 0"],
+    ["offset not a number", "?offset=abc", "offset must be an integer greater than or equal to 0"],
+  ];
+  for (const [name, query, message] of invalid) {
+    it(`400 on ${name}`, async () => {
+      const listVideos = vi.fn(repo.listVideos);
+      const res = await get(build({ listVideos }), query);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_request", message });
+      expect(listVideos).not.toHaveBeenCalled();
+    });
+  }
 });
 
 describe("POST /v1/workspaces/:id/messages validation", () => {
@@ -305,6 +401,7 @@ describe("authentication", () => {
   const routes: [string, string][] = [
     ["GET", "/v1/workspaces"],
     ["GET", `/v1/workspaces/${WS}/sources`],
+    ["GET", `/v1/workspaces/${WS}/videos`],
     ["POST", `/v1/workspaces/${WS}/messages`],
   ];
 
@@ -313,11 +410,12 @@ describe("authentication", () => {
       const brain = neverBrain();
       const listWorkspaces = vi.fn(repo.listWorkspaces);
       const listSources = vi.fn(repo.listSources);
+      const listVideos = vi.fn(repo.listVideos);
       const workspaceExists = vi.fn(repo.workspaceExists);
       const app = createApp({
         ...quotaDeps(),
         auth: fakeAuth(null),
-        repo: { ...repo, listWorkspaces, listSources, workspaceExists },
+        repo: { ...repo, listWorkspaces, listSources, listVideos, workspaceExists },
         brain,
         trustedOrigin: TRUSTED, corsOrigin: "*",
       });
@@ -330,6 +428,7 @@ describe("authentication", () => {
       expect(await res.json()).toEqual({ error: "unauthorized", message: "Sign in required" });
       expect(listWorkspaces).not.toHaveBeenCalled();
       expect(listSources).not.toHaveBeenCalled();
+      expect(listVideos).not.toHaveBeenCalled();
       expect(workspaceExists).not.toHaveBeenCalled();
       expect(brain.answer).not.toHaveBeenCalled();
     });

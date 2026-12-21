@@ -44,6 +44,7 @@ const workspaceRepo = (workspaces = [{ id: WS1, name: "Demo", videos_indexed: 0 
   listWorkspaces: async (owner) => (owner === USER.id ? workspaces : []),
   workspaceExists: async (owner, id) => owner === USER.id && workspaces.some((w) => w.id === id),
   listSources: async () => [],
+  listVideos: async () => null,
   createWorkspace: async () => {
     throw new Error("unused");
   },

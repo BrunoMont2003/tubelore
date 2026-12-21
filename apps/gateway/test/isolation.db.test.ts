@@ -57,6 +57,7 @@ describe.skipIf(!url)("tenant isolation through the HTTP app on the real schema"
       where w.owner_id = any(${ids}::uuid[]) or w.name like 'isolation-db-test %'`;
     for (const s of sources) await sql`delete from jobs where payload ->> 'source_id' = ${s.id}`;
     await sql`delete from workspaces where name like 'isolation-db-test %'`;
+    await sql`delete from videos where youtube_id like 'isolationtest%'`;
     await sql`delete from users where email like ${"%" + DOMAIN}`;
   }
 
@@ -122,5 +123,32 @@ describe.skipIf(!url)("tenant isolation through the HTTP app on the real schema"
     const owned = await sourcesOf(wa);
     expect(owned).toHaveLength(1);
     expect(await jobsFor(owned.map((s) => s.id))).toHaveLength(1);
+  });
+
+  it("lists videos only through an owned workspace and its own sources", async () => {
+    const sa = one(await sql<{ id: string }[]>`
+      insert into sources (workspace_id, kind, youtube_ref) values (${wa}, 'channel', '@mine-library') returning id`).id;
+    const mine = one(await sql<{ id: string }[]>`
+      insert into videos (youtube_id, title, state) values ('isolationtest01', 'Mine', 'indexed') returning id`).id;
+    const theirs = one(await sql<{ id: string }[]>`
+      insert into videos (youtube_id, title, state) values ('isolationtest02', 'Theirs', 'indexed') returning id`).id;
+    await sql`insert into source_videos (source_id, video_id) values (${sa}, ${mine}), (${sb}, ${theirs}), (${sb}, ${mine})`;
+
+    for (const target of [wb, wn, wb.toUpperCase()]) {
+      const res = await as("a", `/v1/workspaces/${target}/videos`);
+      expect(res.status, target).toBe(404);
+      expect(await res.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
+    }
+    const foreign = await as("a", `/v1/workspaces/${wa}/videos?source=${sb}`);
+    expect(foreign.status).toBe(404);
+    expect(await foreign.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
+
+    const ok = await as("a", `/v1/workspaces/${wa}/videos`);
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { videos: { id: string; source_ids: string[] }[]; total: number; counts: { all: number } };
+    expect(body.videos.map((v) => v.id)).toEqual([mine]);
+    expect(body.videos[0]!.source_ids).toEqual([sa]);
+    expect(body.total).toBe(1);
+    expect(body.counts.all).toBe(1);
   });
 });
