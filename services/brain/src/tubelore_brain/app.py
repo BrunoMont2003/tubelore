@@ -18,8 +18,11 @@ The response is
               before each tool runs; `input` is the query, the youtube_id or "".
 - `token`:    `{"text": str}` — answer text; verified citations appear inline as `[n]`.
 - `citation`: `{"n": int, "video_youtube_id": str, "title": str|null, "quote": str,
-              "start_s": int, "url": str}` — sent once, before the first `[n]` that uses it.
-              `start_s` comes from the matched caption segment, never from the LLM.
+              "start_s": int, "url": str, "channel": str|null, "published_at": str|null}` —
+              sent once, before the first `[n]` that uses it. `start_s` comes from the matched
+              caption segment, never from the LLM. `channel` is the title of the workspace source
+              holding the video (a `channel` source first, then the oldest; null while untitled);
+              `published_at` is ISO 8601 or null.
 - `done`:     `{"dropped_citations": int, "retrieved": int, "usage": object|null}` — last event.
 - `error`:    `{"message": str}` — generic message, no stack trace; ends the stream.
 

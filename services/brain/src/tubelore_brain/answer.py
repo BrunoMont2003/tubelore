@@ -202,6 +202,8 @@ def _citation_event(number: int, citation, chunk: RetrievedChunk) -> dict[str, A
         "quote": citation.quote,
         "start_s": int(citation.start_s),
         "url": citation.url,
+        "channel": chunk.channel,
+        "published_at": chunk.published_at.isoformat() if chunk.published_at else None,
     }
 
 

@@ -19,7 +19,14 @@ c.video_id in (
 
 _COLUMNS = """
 c.id::text as id, c.text, c.segments, c.start_s,
-v.youtube_id as video_youtube_id, v.title, v.published_at
+v.youtube_id as video_youtube_id, v.title, v.published_at,
+(
+  select s.title
+  from source_videos sv join sources s on s.id = sv.source_id
+  where sv.video_id = c.video_id and s.workspace_id = %(workspace_id)s
+  order by (s.kind = 'channel') desc, s.created_at, s.id
+  limit 1
+) as channel
 """
 
 _VECTOR_SQL = f"""
@@ -55,6 +62,7 @@ class RetrievedChunk:
     video_youtube_id: str
     title: str | None
     published_at: datetime | None
+    channel: str | None = None
     vector_rank: int | None = None
     keyword_rank: int | None = None
     score: float = 0.0
