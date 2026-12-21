@@ -144,8 +144,7 @@ describe("workspaces and sources", () => {
     expect(screen.queryByText(/tubelore-worker/)).not.toBeInTheDocument();
     fireEvent.change(input, { target: { value: "  Fresh  " } });
     fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
-    expect(await screen.findByRole("option", { name: "Fresh (0 videos)" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Workspace")).toHaveValue("w9");
+    expect(await screen.findByRole("button", { name: /^Fresh/ })).toHaveAttribute("aria-current", "true");
     expect(bodyOf("POST /v1/workspaces")).toEqual({ name: "Fresh" });
   });
 
@@ -184,7 +183,7 @@ describe("workspaces and sources", () => {
       return json(201, added);
     };
     render(<App />);
-    fireEvent.click(await screen.findByText("Sources"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Sources/ }));
     fireEvent.change(await screen.findByLabelText("Channel, playlist or video"), { target: { value: " @new " } });
     fireEvent.click(screen.getByRole("button", { name: "Add source" }));
     expect(await screen.findByText("@new")).toBeInTheDocument();
@@ -198,7 +197,6 @@ describe("workspaces and sources", () => {
     routes["POST /v1/workspaces/w1/sources"] = () =>
       json(400, { error: "invalid_source", message: "Not a YouTube reference" });
     render(<App />);
-    fireEvent.click(await screen.findByText("Sources"));
     fireEvent.change(await screen.findByLabelText("Channel, playlist or video"), { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Add source" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Not a YouTube reference");
@@ -214,7 +212,7 @@ describe("workspaces and sources", () => {
     };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    fireEvent.click(await screen.findByText("Sources"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Sources/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove Chan" }));
     expect(await screen.findByText("No sources in this workspace yet.")).toBeInTheDocument();
     expect(calls.some((c) => c.route === "DELETE /v1/workspaces/w1/sources/s1")).toBe(true);
@@ -225,7 +223,7 @@ describe("workspaces and sources", () => {
     routes["GET /v1/workspaces/w1/sources"] = () => json(200, [source()]);
     vi.stubGlobal("confirm", vi.fn(() => false));
     render(<App />);
-    fireEvent.click(await screen.findByText("Sources"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Sources/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove Chan" }));
     expect(calls.some((c) => c.route.startsWith("DELETE"))).toBe(false);
   });
