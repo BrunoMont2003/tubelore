@@ -43,18 +43,18 @@ export function AddForm({
           onChange={(e) => setValue(e.target.value)}
           maxLength={maxLength}
           placeholder={placeholder}
-          className="flex-1 rounded border border-slate-300 px-3 py-1.5 text-sm"
+          className="flex-1 rounded-[10px] border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted"
         />
         <button
           type="submit"
           disabled={busy || !value.trim()}
-          className="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className="rounded-[10px] bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
         >
           {submitLabel}
         </button>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

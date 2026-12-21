@@ -1,5 +1,53 @@
 @import "tailwindcss";
 
+/* Reading room design tokens (design/app-redesign/01-reading-room.html, design/system.md). */
+@theme {
+  --color-paper: #fbf8f3;
+  --color-paper-2: #f4efe6;
+  --color-paper-hover: #ece5d9;
+  --color-surface: #ffffff;
+  --color-ink: #1f1b16;
+  --color-ink-2: #4a433b;
+  --color-muted: #6b6259;
+  --color-line: #e7dfd3;
+  --color-line-strong: #d8cdbd;
+  --color-line-dashed: #cfc4b4;
+  --color-accent: #9c2f1f;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #f6e6df;
+  --color-accent-line: #e3c9bf;
+  --color-ok: #2f6b45;
+  --color-ok-soft: #e3f0e6;
+  --color-warn: #7a4f00;
+  --color-warn-soft: #fbf0d9;
+  --color-busy: #b7791f;
+  --color-danger: #a1261b;
+  --color-danger-soft: #fbe9e6;
+
+  --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --shadow-composer: 0 1px 2px rgb(31 27 22 / 0.06), 0 8px 24px rgb(31 27 22 / 0.06);
+}
+
 body {
-  @apply bg-slate-50;
+  @apply bg-paper font-sans text-ink antialiased;
+}
+
+/* In the base layer so utilities such as `outline-none` can override it. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }

@@ -10,7 +10,7 @@ import {
 import { TelegramSection } from "./TelegramSection";
 import type { ProviderModels, SavedApiKey } from "../lib/types";
 
-const FIELD = "w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm";
+const FIELD = "w-full rounded-[10px] border border-line-strong bg-surface px-3 py-2 text-sm text-ink";
 
 /** The gateway returns the last 4 characters; show them masked, and never anything else of the secret. */
 function maskedHint(hint: string): string {
@@ -132,7 +132,7 @@ export function Settings({
   const savedLabel = saved && (providers?.find((p) => p.id === saved.provider)?.label ?? saved.provider);
 
   return (
-    <div className="fixed inset-0 z-10 flex items-center justify-center bg-slate-900/40 p-4">
+    <div className="fixed inset-0 z-10 flex items-center justify-center bg-ink/40 p-4">
       <div
         ref={dialog}
         role="dialog"
@@ -140,43 +140,43 @@ export function Settings({
         aria-labelledby="settings-title"
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="w-full max-w-md space-y-4 rounded-lg bg-white p-5 shadow-xl outline-none"
+        className="w-full max-w-md max-h-full space-y-4 overflow-y-auto rounded-[16px] border border-line bg-paper p-6 text-ink shadow-composer outline-none"
       >
         <div className="flex items-center justify-between">
-          <h2 id="settings-title" className="text-lg font-semibold">
+          <h2 id="settings-title" className="font-serif text-xl font-semibold">
             Settings
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50"
+            className="rounded-[10px] border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink-2 hover:bg-paper-hover"
           >
             Close
           </button>
         </div>
 
         {unavailable ? (
-          <p className="text-sm text-slate-600">Own API keys are not enabled on this server.</p>
+          <p className="text-sm text-ink-2">Own API keys are not enabled on this server.</p>
         ) : loadError ? (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-danger">
             {loadError}
           </p>
         ) : providers === null ? (
-          <p className="text-sm text-slate-500">Loading…</p>
+          <p className="text-sm text-muted">Loading…</p>
         ) : (
           <>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-ink-2">
               Use your own API key to ask without the free daily limit. It is stored encrypted and never shown again.
             </p>
             {saved && (
-              <div className="flex items-center justify-between gap-3 rounded bg-slate-50 px-3 py-2 text-sm">
+              <div className="flex items-center justify-between gap-3 rounded-[10px] border border-line bg-paper-2 px-3 py-2 text-sm">
                 <span>
                   {savedLabel} · {saved.model} · <span className="font-mono">{maskedHint(saved.key_hint)}</span>
                 </span>
                 <button
                   type="button"
                   onClick={remove}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
+                  className="rounded-[8px] border border-danger bg-surface px-2 py-1 text-xs text-danger hover:bg-danger-soft"
                 >
                   Remove
                 </button>
@@ -184,7 +184,7 @@ export function Settings({
             )}
             <form onSubmit={save} className="space-y-3">
               <label className="block text-sm">
-                <span className="mb-1 block font-medium text-slate-700">Provider</span>
+                <span className="mb-1 block font-medium text-ink-2">Provider</span>
                 <select value={provider} onChange={(e) => selectProvider(e.target.value)} className={FIELD}>
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -194,7 +194,7 @@ export function Settings({
                 </select>
               </label>
               <label className="block text-sm">
-                <span className="mb-1 block font-medium text-slate-700">Model</span>
+                <span className="mb-1 block font-medium text-ink-2">Model</span>
                 <select value={model} onChange={(e) => setModel(e.target.value)} className={FIELD}>
                   {models.map((m) => (
                     <option key={m} value={m}>
@@ -204,7 +204,7 @@ export function Settings({
                 </select>
               </label>
               <label className="block text-sm">
-                <span className="mb-1 block font-medium text-slate-700">API key</span>
+                <span className="mb-1 block font-medium text-ink-2">API key</span>
                 <input
                   type="password"
                   autoComplete="off"
@@ -216,14 +216,14 @@ export function Settings({
                 />
               </label>
               {error && (
-                <p role="alert" className="text-sm text-red-700">
+                <p role="alert" className="text-sm text-danger">
                   {error}
                 </p>
               )}
               <button
                 type="submit"
                 disabled={saving || !secret.trim()}
-                className="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                className="rounded-[10px] bg-accent px-4 py-2 text-sm font-semibold text-accent-ink disabled:opacity-50"
               >
                 Save
               </button>
