@@ -348,8 +348,25 @@ def create_app(
                         "done", {"dropped_citations": 0, "retrieved": 0, "usage": tool_usage}
                     )
                     return
+
+                total = len(chunks)
+
+                def log_dropped(marker):
+                    log.info(
+                        "citation dropped n=%s bare=%s chunks=%d quote=%r",
+                        marker.n,
+                        marker.bare,
+                        total,
+                        marker.quote[:80],
+                    )
+
                 answer = stream_answer(
-                    llm_client, model, chunks, history, max_tokens=state.settings.llm_max_tokens
+                    llm_client,
+                    model,
+                    chunks,
+                    history,
+                    on_dropped=log_dropped,
+                    max_tokens=state.settings.llm_max_tokens,
                 )
                 async for event, data in answer:
                     if event == "done" and tool_usage:

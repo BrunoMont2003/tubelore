@@ -1,4 +1,5 @@
 import json
+import logging
 
 import httpx
 import pytest
@@ -163,3 +164,19 @@ async def test_answer_caps_output_tokens_from_settings(pool, embedder, seeded):
     assert r.status_code == 200
     assert [e for e, _ in parse_sse(r.text)][-1] == "done"
     assert llm.max_tokens == [321]
+
+
+async def test_dropped_citations_are_logged(pool, embedder, seeded, caplog):
+    ws, _ = seeded
+    llm = FakeLLM(
+        ["Porque es simple ", f'[[1: "{QUOTE}"]]', ' y [[1: "inventado total sin fuente"]] [[7]].']
+    )
+    with caplog.at_level(logging.INFO, logger="tubelore_brain"):
+        async with make_client(pool, embedder, llm) as client:
+            r = await client.post("/v1/answer", json=body_for(ws), headers=AUTH)
+    assert r.status_code == 200
+    lines = [rec.getMessage() for rec in caplog.records if "citation dropped" in rec.getMessage()]
+    assert lines == [
+        "citation dropped n=1 bare=False chunks=1 quote='inventado total sin fuente'",
+        "citation dropped n=7 bare=True chunks=1 quote=''",
+    ]
