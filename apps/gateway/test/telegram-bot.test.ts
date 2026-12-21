@@ -490,6 +490,42 @@ describe("/deep", () => {
   });
 });
 
+describe("notice events", () => {
+  const MESSAGE = "Deep answers are shorter right now. Add your own API key in Settings for fuller answers.";
+  const notice = (message = MESSAGE, code = "reduced"): AnswerEvent => ({ type: "notice", code, message });
+
+  it("appends a blank line and the italic message to the final message", async () => {
+    const t = setup({ script: [notice(), token("Hello"), done] });
+    await t.run(textUpdate("/deep q"));
+    expect(t.api.edits().at(-1)?.text).toBe(`Hello\n\n<i>${MESSAGE}</i>`);
+    expect(t.api.edits().at(-1)?.opts?.parseMode).toBe("HTML");
+    expect(t.repo.messages.get(t.repo.conversations[0]!.id)![1]).toEqual({ role: "assistant", content: "Hello" });
+  });
+
+  it("HTML-escapes the message and forwards unknown codes the same way", async () => {
+    const t = setup({ script: [notice("a <b> & c", "future_code"), token("Hello"), done] });
+    await t.run(textUpdate("q"));
+    expect(t.api.edits().at(-1)?.text).toBe("Hello\n\n<i>a &lt;b&gt; &amp; c</i>");
+  });
+
+  it("goes after the citation list and onto the last part of a split answer only", async () => {
+    const long = Array.from({ length: 700 }, (_, i) => `word${i}`).join(" ") + " <&>".repeat(300);
+    const t = setup({ script: [notice(), token(long), done] });
+    await t.run(textUpdate("q"));
+    const parts = [t.api.edits().at(-1)!.text, ...t.sentTexts().slice(1)];
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(4096);
+    expect(parts.at(-1)!.endsWith(`\n\n<i>${MESSAGE}</i>`)).toBe(true);
+    expect(parts.slice(0, -1).some((p) => p.includes(MESSAGE))).toBe(false);
+  });
+
+  it("answers without a notice are unchanged", async () => {
+    const t = setup({ script: [token("Hello"), done] });
+    await t.run(textUpdate("q"));
+    expect(t.api.edits().at(-1)?.text).toBe("Hello");
+  });
+});
+
 describe("failures", () => {
   it("quota exceeded edits the placeholder with the gateway message and the settings hint; nothing stored", async () => {
     const t = setup();

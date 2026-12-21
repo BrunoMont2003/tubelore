@@ -181,6 +181,7 @@ export async function* streamAnswer(
       continue;
     }
     if (event === "step") yield { type: "step", tool: String(payload.tool ?? ""), input: String(payload.input ?? "") };
+    else if (event === "notice") yield { type: "notice", code: String(payload.code ?? ""), message: String(payload.message ?? "") };
     else if (event === "token") yield { type: "token", text: String(payload.text ?? "") };
     else if (event === "citation") yield { type: "citation", citation: payload };
     else if (event === "done") {
