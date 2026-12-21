@@ -157,16 +157,19 @@ def invoke(conn, db_url):
 
 def test_cli_budget_output(conn, invoke, monkeypatch):
     monkeypatch.setenv("TRANSCRIPT_MONTHLY_LIMIT", "2")
+    monkeypatch.setenv("OWNER_LLM_MONTHLY_USD", "2")
     empty = invoke("budget")
     assert (empty.exit_code, empty.stdout) == (
         0,
-        "transcripts this month\t0 / 2\npaused videos\t0\n",
+        "transcripts this month\t0 / 2\npaused videos\t0\nllm spend this month\t$0.00 / $2\n",
     )
     _, deps, _ = setup(conn, 2, now=datetime.now(UTC))
     runner.run_jobs(conn, deps, once=True)
     out = invoke("budget")
     assert out.exit_code == 0
-    assert out.stdout == "transcripts this month\t2 / 2\npaused videos\t1\n"
+    assert out.stdout == (
+        "transcripts this month\t2 / 2\npaused videos\t1\nllm spend this month\t$0.00 / $2\n"
+    )
 
 
 def test_cli_budget_invalid_limit_errors(invoke, monkeypatch):
@@ -254,3 +257,19 @@ def test_provider_errors_across_repeated_retries_never_exceed_the_limit(conn, db
         conn.execute("update jobs set run_after = now() where state = 'queued'")
     assert calls.value == 7
     assert used(conn) == 7
+
+
+def test_cli_budget_llm_spend_line(conn, invoke, monkeypatch):
+    monkeypatch.setenv("TRANSCRIPT_MONTHLY_LIMIT", "2")
+    monkeypatch.setenv("OWNER_LLM_MONTHLY_USD", "2")
+    empty = invoke("budget")
+    assert empty.exit_code == 0
+    assert empty.stdout.splitlines()[-1] == "llm spend this month\t$0.00 / $2"
+    month = datetime.now(UTC).date().replace(day=1)
+    conn.execute("insert into llm_spend (month, usd) values (%s, 1.234567)", (month,))
+    conn.execute("insert into llm_spend (month, usd) values (%s, 9)", (date(2020, 1, 1),))
+    out = invoke("budget")
+    assert out.exit_code == 0
+    assert out.stdout == (
+        "transcripts this month\t0 / 2\npaused videos\t0\nllm spend this month\t$1.23 / $2\n"
+    )

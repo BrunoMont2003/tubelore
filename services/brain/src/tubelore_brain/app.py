@@ -11,6 +11,9 @@ back to standard when the client cannot call tools or the first tool call fails.
 The response is
 `text/event-stream` with these events (JSON data):
 
+- `notice`:   `{"code": "reduced", "message": str}` — deep mode only, sent before the first token
+              when the owner's paid model cannot take the question (no paid model, monthly budget
+              spent or the user's daily cap reached): the answer is shorter (see `agent.py`).
 - `step`:     `{"tool": "search"|"list_videos"|"read_video", "input": str}` — deep mode only, sent
               before each tool runs; `input` is the query, the youtube_id or "".
 - `token`:    `{"text": str}` — answer text; verified citations appear inline as `[n]`.
@@ -23,6 +26,9 @@ The response is
 `POST /v1/check-key` takes `{model, api_key}` (both required, `cli:` models rejected with 422),
 makes one minimal completion with that key and answers 200 `{"ok": true}` or 400
 `{"error": "invalid_key"|"invalid_model"|"provider_error", "message": str}`.
+
+Without an own key every call goes through the router (`router.py`): the free `LLM_MODEL` first,
+the owner's `PAID_LLM_MODEL` within the monthly and per-user budget. An own key never touches it.
 
 The key never appears in a response or log line: exception text is redacted before use.
 """
@@ -47,15 +53,23 @@ from tubelore_core.config import Settings, get_settings
 from tubelore_core.db import make_pool
 from tubelore_core.embeddings import check_embedding_model, make_embedder
 
-from tubelore_brain.agent import DeepGather, sum_usage
+from tubelore_brain.agent import REDUCED_CHUNKS, DeepGather, sum_usage
 from tubelore_brain.answer import no_answer_text, stream_answer
 from tubelore_brain.llm import LiteLLMClient, LLMClient, LLMConfigError, make_llm_client
 from tubelore_brain.retrieval import hybrid_search
+from tubelore_brain.router import OwnerBudget, Router, TokenWindow
 
 log = logging.getLogger("tubelore_brain")
 
 # Default shipped in tubelore_core config; never a valid credential.
 PLACEHOLDER_TOKEN = "change-me"
+
+REDUCED_NOTICE = {
+    "code": "reduced",
+    "message": (
+        "Deep answers are shorter right now. Add your own API key in Settings for fuller answers."
+    ),
+}
 
 # Routed paths reachable without credentials; everything else requires the bearer token.
 OPEN_PATHS = frozenset({"/healthz"})
@@ -181,12 +195,15 @@ def create_app(
     llm=None,
     settings: Settings | None = None,
     llm_factory: Callable[[str], LLMClient] | None = None,
+    paid_llm: LLMClient | None = None,
 ) -> FastAPI:
     """Dependencies are created at startup unless injected (tests).
 
-    `llm_factory(api_key)` builds the client for a request-supplied (BYOK) key.
+    `llm_factory(api_key)` builds the client for a request-supplied (BYOK) key. `paid_llm` is the
+    client of `PAID_LLM_MODEL` (an injected `llm` serves both routes when it is not given).
     """
     build_keyed_client = llm_factory or (lambda api_key: LiteLLMClient(api_key=api_key))
+    free_window = TokenWindow()  # tokens sent to the free model, shared by every request
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -200,6 +217,11 @@ def create_app(
         app.state.embedder = embedder or make_embedder(cfg.embedding_model, cfg.embedding_dim)
         app.state.llm = llm or make_llm_client(cfg)  # unknown provider fails at startup
         app.state.llm_injected = llm is not None
+        app.state.paid_llm = paid_llm
+        if cfg.paid_llm_model.strip() and paid_llm is None and llm is None:
+            app.state.paid_llm = make_llm_client(cfg, cfg.paid_llm_model.strip())
+        if cfg.paid_model_from_deprecated_env:
+            log.warning("DEEP_LLM_MODEL is deprecated; rename it to PAID_LLM_MODEL")
         if not token_configured(cfg):
             log.warning("BRAIN_INTERNAL_TOKEN is unset or the placeholder; routes return 503")
         try:
@@ -219,6 +241,7 @@ def create_app(
         app.state.settings = settings or get_settings()
         app.state.pool, app.state.embedder, app.state.llm = pool, embedder, llm
         app.state.llm_injected = llm is not None
+        app.state.paid_llm = paid_llm
 
     app.add_middleware(BearerGuard)
 
@@ -232,6 +255,27 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    def make_router(state, free: LLMClient, free_model: str, workspace_id: str) -> Router:
+        cfg = state.settings
+        paid_model = cfg.paid_llm_model.strip()
+        paid = state.paid_llm or (state.llm if state.llm_injected else None)
+        if paid_model and paid is None:
+            try:
+                paid = make_llm_client(cfg, paid_model)
+            except LLMConfigError as e:
+                log.error("paid model unusable, routing free only: %s", e)
+                paid_model = ""
+        return Router(
+            free=free,
+            paid=paid,
+            free_model=free_model,
+            paid_model=paid_model,
+            settings=cfg,
+            budget=OwnerBudget(state.pool),
+            window=free_window,
+            workspace_id=workspace_id,
+        )
+
     def retrieve(state, workspace_id: str, query: str):
         with state.pool.connection() as conn:
             return hybrid_search(conn, state.embedder, workspace_id, query)
@@ -244,28 +288,31 @@ def create_app(
         if user_key and not (body.model and body.model.strip()):
             raise HTTPException(422, "model is required with api_key")
         model = body.model.strip() if user_key else body.model or state.settings.llm_model
-        deep_model = state.settings.deep_llm_model.strip()
-        use_deep_model = body.mode == "deep" and not user_key and bool(deep_model)
-        if use_deep_model:  # the owner's deep model wins over LLM_MODEL and a request model
-            model = deep_model
         last_user = next((m for m in reversed(body.messages) if m.role == "user"), None)
         if last_user is None:
             raise HTTPException(422, "messages must contain a user message")
         history = [m.model_dump() for m in body.messages]
         llm_client = state.llm
+        router: Router | None = None
         if user_key:  # BYOK: never falls back to the owner's client or environment key
             llm_client = build_keyed_client(user_key)
-        elif (body.model or use_deep_model) and not state.llm_injected:
-            try:  # a per-request model may belong to another provider than LLM_MODEL
-                llm_client = make_llm_client(state.settings, model)
-            except LLMConfigError as e:
-                raise HTTPException(422, str(e)) from e
+        else:
+            if body.model and not state.llm_injected:
+                try:  # a per-request model may belong to another provider than LLM_MODEL
+                    llm_client = make_llm_client(state.settings, model)
+                except LLMConfigError as e:
+                    raise HTTPException(422, str(e)) from e
+            llm_client = router = make_router(state, llm_client, model, body.workspace_id)
 
         async def events() -> AsyncIterator[dict[str, str]]:
             try:
                 chunks = None
                 tool_usage = None
+                reduced = False
                 if body.mode == "deep":
+                    reduced = router is not None and await router.deep_reduced()
+                    if reduced:
+                        yield _sse("notice", REDUCED_NOTICE)
                     gather = DeepGather(
                         llm=llm_client,
                         model=model,
@@ -273,6 +320,7 @@ def create_app(
                         embedder=state.embedder,
                         workspace_id=body.workspace_id,
                         history=history,
+                        reduced=reduced,
                     )
                     async for step in gather.steps():
                         yield _sse("step", step)
@@ -285,6 +333,8 @@ def create_app(
                     chunks = await asyncio.to_thread(
                         retrieve, state, body.workspace_id, last_user.content
                     )
+                if reduced:
+                    chunks = chunks[:REDUCED_CHUNKS]
                 if not chunks:
                     yield _sse("token", {"text": no_answer_text(last_user.content)})
                     yield _sse(

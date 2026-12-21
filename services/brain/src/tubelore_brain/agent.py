@@ -5,6 +5,10 @@ through LiteLLM tool calling, for at most `DEEP_MAX_STEPS` non-streaming calls. 
 returns joins one cumulative list (deduplicated by id, global 1-based numbers, capped at
 `MAX_CHUNKS`); the final answer is the regular `stream_answer` over that list, so citation
 verification is unchanged. The model's own text during the loop is never shown to the user.
+
+Reduced mode (no paid route available): at most `REDUCED_STEPS` calls, tool results show each
+passage as its first `REDUCED_WORDS` words and at most `REDUCED_CHUNKS` passages are gathered,
+so the whole answer fits the free model's tokens-per-minute.
 """
 
 import asyncio
@@ -29,6 +33,9 @@ STEP_MAX_TOKENS = 300
 SEARCH_K = 8
 LIST_LIMIT = 40
 READ_LIMIT = 8
+REDUCED_STEPS = 2
+REDUCED_WORDS = 60
+REDUCED_CHUNKS = 8
 
 DEEP_SYSTEM_PROMPT = """\
 You research a workspace of YouTube videos to answer the user's latest question. Gather evidence \
@@ -132,9 +139,13 @@ class DeepGather:
         embedder: Embedder,
         workspace_id: str,
         history: list[dict[str, str]],
+        reduced: bool = False,
     ):
         self.llm, self.model, self.pool, self.embedder = llm, model, pool, embedder
         self.workspace_id, self.history = workspace_id, history
+        self.max_steps = REDUCED_STEPS if reduced else DEEP_MAX_STEPS
+        self.max_chunks = REDUCED_CHUNKS if reduced else MAX_CHUNKS
+        self.excerpt_words = REDUCED_WORDS if reduced else None
         self.chunks: list[RetrievedChunk] = []
         self.usage: dict[str, Any] | None = None
         self.fell_back = False
@@ -144,14 +155,17 @@ class DeepGather:
         numbers = {c.id: n for n, c in enumerate(self.chunks, start=1)}
         lines = []
         for chunk in found:
-            if chunk.id not in numbers and len(self.chunks) < MAX_CHUNKS:
+            if chunk.id not in numbers and len(self.chunks) < self.max_chunks:
                 self.chunks.append(chunk)
                 numbers[chunk.id] = len(self.chunks)
             if chunk.id in numbers:
                 title = chunk.title or chunk.video_youtube_id
+                text = chunk.text
+                if self.excerpt_words:
+                    text = " ".join(text.split()[: self.excerpt_words])
                 lines.append(
                     f"[{numbers[chunk.id]}] (video: {title}, {format_date(chunk.published_at)}) "
-                    f"{chunk.text}"
+                    f"{text}"
                 )
         return "\n\n".join(lines) or "No new passages found."
 
@@ -206,7 +220,7 @@ class DeepGather:
             {"role": "system", "content": DEEP_SYSTEM_PROMPT},
             *self.history,
         ]
-        for step in range(DEEP_MAX_STEPS):
+        for step in range(self.max_steps):
             try:
                 turn = await self.llm.complete_with_tools(
                     model=self.model,
@@ -257,4 +271,4 @@ class DeepGather:
                 return
 
 
-__all__ = ["DEEP_MAX_STEPS", "DeepGather", "sum_usage"]
+__all__ = ["DEEP_MAX_STEPS", "REDUCED_CHUNKS", "DeepGather", "sum_usage"]

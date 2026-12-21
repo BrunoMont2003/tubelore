@@ -1,12 +1,15 @@
 import json
 
+import httpx
 import pytest
 from conftest import seg, uid
 from test_brain_answer import FakeLLM
-from test_brain_app import AUTH, QUOTE, body_for, make_client, parse_sse
+from test_brain_app import AUTH, QUOTE, TOKEN, body_for, make_client, parse_sse
+from tubelore_brain import app as brain_app
 from tubelore_brain.agent import DEEP_MAX_STEPS
 from tubelore_brain.answer import NO_ANSWER_TEXT, LLMDelta
 from tubelore_brain.llm import ToolCall, ToolTurn
+from tubelore_core.config import Settings
 from tubelore_core.db import make_pool
 
 USAGE = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
@@ -58,8 +61,21 @@ def video(title, texts, language="es", yt=None):
     }
 
 
+def full_deep_client(pool, embedder, llm):
+    """A deployment whose paid route can pay for deep answers (a paid model, no per-user cap), so
+    the full deep path runs, not the reduced one."""
+    settings = Settings(
+        _env_file=None,
+        brain_internal_token=TOKEN,
+        paid_llm_model="openai/paid-model",
+        owner_llm_user_daily_paid_answers=0,
+    )
+    app = brain_app.create_app(pool=pool, embedder=embedder, llm=llm, settings=settings)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
+
+
 async def post(pool, embedder, llm, body):
-    async with make_client(pool, embedder, llm) as client:
+    async with full_deep_client(pool, embedder, llm) as client:
         r = await client.post("/v1/answer", json=body, headers=AUTH)
     assert r.status_code == 200
     return parse_sse(r.text)

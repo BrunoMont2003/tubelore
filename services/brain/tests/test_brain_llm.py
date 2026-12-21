@@ -476,3 +476,36 @@ async def test_litellm_usage_is_plain_json(monkeypatch):
     final = next(d.usage for d in deltas if d.usage)
     assert final == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
     json.dumps(final)
+
+
+class _Resp:
+    def __init__(self, headers):
+        self.headers = headers
+
+
+class _Err(Exception):
+    def __init__(self, message, headers=None):
+        super().__init__(message)
+        self.response = _Resp(headers) if headers is not None else None
+
+
+def test_rate_limited_carries_retry_after_defaulting_to_none():
+    assert RateLimited("x").retry_after is None
+    assert RateLimited("x", 4.5).retry_after == 4.5
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_Err("429", {"retry-after": "7"}), 7.0),
+        (_Err("Rate limit reached. Please try again in 5.2s."), 5.2),
+        (_Err("Please try again in 7m12.5s. Need more tokens?"), 432.5),
+        (_Err("try again in 2m"), 120.0),
+        (_Err("429 too many requests"), None),
+        (_Err("x", {"retry-after": "soon"}), None),
+    ],
+)
+def test_retry_after_is_read_from_the_header_or_the_message(error, expected):
+    from tubelore_brain.llm import _retry_after
+
+    assert _retry_after(error) == expected
