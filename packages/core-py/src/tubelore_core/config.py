@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -29,10 +29,20 @@ class Settings(BaseSettings):
     database_url_test: str = "postgresql://tubelore:tubelore@localhost:54329/tubelore_test"
     # LiteLLM id (`groq/...`, `openrouter/...`, `gemini/...`) or a CLI harness (`cli:claude`).
     llm_model: str = DEFAULT_LLM_MODEL
-    # Model for deep-mode questions without an own key (tool loop and final answer); same id
-    # format as `llm_model`. Empty = use `llm_model`. A `cli:` model makes deep fall back to
-    # standard (no tool calling).
-    deep_llm_model: str = ""
+    # Paid model (LiteLLM id) the router uses when the free `llm_model` cannot take a call, within
+    # the owner caps below. Empty = no paid route. Falls back to the deprecated DEEP_LLM_MODEL.
+    paid_llm_model: str = ""
+    deep_llm_model: str = ""  # deprecated alias of `paid_llm_model`
+    # Free model's input tokens per minute; a call that does not fit goes to the paid model.
+    # 0 = no free limit (always free first).
+    free_llm_input_tpm: int = Field(default=7000, ge=0)
+    # Monthly USD the owner's paid model may spend on users without an own key; 0 = no paid route.
+    owner_llm_monthly_usd: float = Field(default=2.0, ge=0)
+    # Paid answers per user and UTC day; 0 = no per-user cap.
+    owner_llm_user_daily_paid_answers: int = Field(default=5, ge=0)
+    # Price per million tokens, used only when LiteLLM's cost map does not know the paid model.
+    paid_llm_usd_per_mtok_in: float = Field(default=0.40, ge=0)
+    paid_llm_usd_per_mtok_out: float = Field(default=1.60, ge=0)
     # Optional generic key/base passed to LiteLLM; provider-specific variables
     # (GROQ_API_KEY, OPENROUTER_API_KEY, ...) are picked up by LiteLLM itself.
     llm_api_key: SecretStr = SecretStr("")
@@ -48,6 +58,34 @@ class Settings(BaseSettings):
     supadata_api_key: SecretStr = SecretStr("")
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
+
+    _paid_from_deprecated: bool = PrivateAttr(default=False)
+
+    @field_validator(
+        "free_llm_input_tpm",
+        "owner_llm_monthly_usd",
+        "owner_llm_user_daily_paid_answers",
+        "paid_llm_usd_per_mtok_in",
+        "paid_llm_usd_per_mtok_out",
+        mode="before",
+    )
+    @classmethod
+    def _blank_router_value_means_default(cls, v: Any, info) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[info.field_name].default
+        return v
+
+    @model_validator(mode="after")
+    def _paid_model_from_deprecated_alias(self):
+        if not self.paid_llm_model.strip() and self.deep_llm_model.strip():
+            self.paid_llm_model = self.deep_llm_model.strip()
+            self._paid_from_deprecated = True
+        return self
+
+    @property
+    def paid_model_from_deprecated_env(self) -> bool:
+        """True when `paid_llm_model` was taken from the deprecated DEEP_LLM_MODEL."""
+        return self._paid_from_deprecated
 
     @field_validator("llm_max_tokens", mode="before")
     @classmethod

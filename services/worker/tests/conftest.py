@@ -6,7 +6,7 @@ from tubelore_core.db import connect
 
 TABLES = (
     "jobs, chunks, source_videos, videos, sources, workspaces, users, invites, "
-    "daily_usage, api_keys, user_limits, transcript_usage"
+    "daily_usage, api_keys, user_limits, transcript_usage, llm_spend, llm_paid_answers"
 )
 
 

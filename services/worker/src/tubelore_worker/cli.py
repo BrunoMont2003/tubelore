@@ -264,7 +264,8 @@ def run(
 
 @app.command()
 def budget(ctx: typer.Context) -> None:
-    """Show paid transcripts used this UTC month / TRANSCRIPT_MONTHLY_LIMIT and paused videos."""
+    """Show paid transcripts used this UTC month / TRANSCRIPT_MONTHLY_LIMIT, paused videos and
+    the owner's LLM spend this month / OWNER_LLM_MONTHLY_USD."""
     try:
         limit = pipeline.transcript_monthly_limit()
     except ValueError as e:
@@ -272,8 +273,12 @@ def budget(ctx: typer.Context) -> None:
     with connect(ctx.obj) as conn:
         used = pipeline.transcripts_used(conn, "supadata", datetime.now(UTC))
         paused = pipeline.paused_videos(conn)
+        month = datetime.now(UTC).date().replace(day=1)
+        row = conn.execute("select usd from llm_spend where month = %s", (month,)).fetchone()
+    spend = row[0] if row else 0
     typer.echo(f"transcripts this month\t{used} / {limit}")
     typer.echo(f"paused videos\t{paused}")
+    typer.echo(f"llm spend this month\t${spend:.2f} / ${get_settings().owner_llm_monthly_usd:g}")
 
 
 @app.command()
