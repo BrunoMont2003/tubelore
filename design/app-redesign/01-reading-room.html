@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tubelore — Reading room</title>
+<style>
+  :root {
+    --paper: #fbf8f3;
+    --paper-2: #f4efe6;
+    --surface: #ffffff;
+    --ink: #1f1b16;
+    --ink-2: #4a433b;
+    --muted: #6b6259;
+    --line: #e7dfd3;
+    --accent: #9c2f1f;
+    --accent-ink: #ffffff;
+    --accent-soft: #f6e6df;
+    --ok: #2f6b45;
+    --ok-soft: #e3f0e6;
+    --warn: #7a4f00;
+    --warn-soft: #fbf0d9;
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --r: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #d9d4cc; font: 15px/1.5 var(--sans); color: var(--ink); }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ---------- Desktop frame ---------- */
+  .desktop { width: 1440px; height: 900px; display: grid; grid-template-columns: 264px 1fr 392px; background: var(--paper); overflow: hidden; }
+
+  .rail { border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 14px; gap: 20px; background: var(--paper-2); }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font: 600 20px/1 var(--serif); letter-spacing: -0.01em; }
+  .brand svg { flex: none; }
+  .rail h2 { margin: 0 8px 6px; font: 600 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .ws-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .ws-list a { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 9px 10px; border-radius: 8px; color: var(--ink-2); text-decoration: none; }
+  .ws-list a:hover { background: #ece5d9; }
+  .ws-list a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
+  .ws-list small { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .ghost { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; border: 1px dashed #cfc4b4; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; text-align: left; }
+  .ghost:hover { border-color: var(--accent); color: var(--accent); }
+  .rail-foot { margin-top: auto; display: grid; gap: 12px; }
+  .meter { padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+  .meter p { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+  .meter b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .meter a { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); }
+  .me { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font: 600 13px/1 var(--sans); flex: none; }
+  .me span { flex: 1; font-size: 14px; font-weight: 500; }
+  .icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; }
+  .icon-btn:hover { background: #ece5d9; }
+
+  .center { display: flex; flex-direction: column; min-width: 0; }
+  .ws-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 40px; border-bottom: 1px solid var(--line); }
+  .ws-head h1 { margin: 0; font: 600 22px/1.2 var(--serif); }
+  .ws-head p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 13px; color: var(--ink-2); cursor: pointer; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.busy { background: #b7791f; }
+
+  .thread { flex: 1; overflow: auto; padding: 28px 40px 12px; }
+  .thread-inner { max-width: 680px; margin: 0 auto; display: grid; gap: 26px; }
+  .q { justify-self: end; max-width: 80%; padding: 12px 16px; background: var(--ink); color: #fbf8f3; border-radius: 16px 16px 4px 16px; }
+  .a { display: grid; gap: 14px; }
+  .a-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12px; }
+  details.trace { border-left: 2px solid var(--line); padding-left: 14px; }
+  details.trace summary { cursor: pointer; font-size: 13px; color: var(--ink-2); list-style: none; }
+  details.trace summary::-webkit-details-marker { display: none; }
+  details.trace summary::before { content: "▸ "; color: var(--muted); }
+  details.trace[open] summary::before { content: "▾ "; }
+  .trace ol { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .trace li::before { content: "✓"; color: var(--ok); margin-right: 8px; font-weight: 700; }
+  .trace code { font: 12.5px var(--mono); color: var(--ink-2); background: var(--paper-2); padding: 1px 5px; border-radius: 4px; }
+  .answer { font: 17.5px/1.7 var(--serif); color: var(--ink); }
+  .answer p { margin: 0 0 14px; }
+  .ref { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; margin: 0 1px; vertical-align: 2px; border-radius: 6px; border: 1px solid #e3c9bf; background: var(--accent-soft); color: var(--accent); font: 600 12px/1 var(--sans); text-decoration: none; cursor: pointer; }
+  .ref:hover, .ref.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .a-actions { display: flex; gap: 6px; }
+  .a-actions button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; color: var(--ink-2); cursor: pointer; }
+
+  .composer { padding: 14px 40px 22px; }
+  .composer form { max-width: 680px; margin: 0 auto; background: var(--surface); border: 1px solid #d8cdbd; border-radius: 16px; padding: 12px 12px 10px 16px; box-shadow: 0 1px 2px rgba(31,27,22,.06), 0 8px 24px rgba(31,27,22,.06); }
+  .composer textarea { width: 100%; border: 0; resize: none; font: 16px/1.5 var(--sans); background: none; outline: none; min-height: 48px; }
+  .composer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--line); }
+  .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 7px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .hint { font-size: 12.5px; color: var(--muted); }
+  .send { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; }
+
+  .evidence { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+  .ev-head { padding: 20px 22px 12px; border-bottom: 1px solid var(--line); }
+  .ev-head h2 { margin: 0; font: 600 17px/1.3 var(--serif); }
+  .ev-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .ev-list { list-style: none; margin: 0; padding: 14px; display: grid; gap: 10px; overflow: auto; }
+  .card { padding: 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); transition: border-color .15s, box-shadow .15s; }
+  .card.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .card-top { display: flex; gap: 12px; align-items: flex-start; }
+  .n { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: 600 12px/1 var(--sans); }
+  .card h3 { margin: 0; font: 600 14.5px/1.35 var(--sans); }
+  .card .src { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .card blockquote { margin: 10px 0 10px 36px; font: italic 15px/1.55 var(--serif); color: var(--ink-2); }
+  .play { margin-left: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--ink); text-decoration: none; }
+  .play b { font: 600 12.5px var(--mono); color: var(--accent); }
+
+  /* ---------- Board below the desktop ---------- */
+  .board { padding: 48px 56px 64px; display: flex; gap: 48px; align-items: flex-start; }
+  .board-col { display: grid; gap: 12px; }
+  .label { font: 600 13px/1 var(--sans); color: #4a433b; letter-spacing: .02em; }
+  .label span { font-weight: 400; color: #6b6259; }
+  .phone { width: 390px; height: 800px; border-radius: 36px; background: var(--paper); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 10px #1f1b16, 0 24px 48px rgba(0,0,0,.25); position: relative; }
+  .m-top { display: flex; align-items: center; gap: 10px; padding: 46px 14px 10px; border-bottom: 1px solid var(--line); background: var(--paper-2); }
+  .m-top .title { flex: 1; min-width: 0; }
+  .m-top .title b { display: block; font: 600 16px/1.2 var(--serif); }
+  .m-top .title small { font-size: 12px; color: var(--muted); }
+  .m-thread { flex: 1; overflow: hidden; padding: 16px; display: grid; gap: 16px; align-content: start; }
+  .m-thread .answer { font-size: 16.5px; }
+  .m-thread .q { max-width: 88%; }
+  .m-cites { display: flex; gap: 8px; overflow: hidden; }
+  .m-cite { flex: none; width: 250px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font-size: 13px; }
+  .m-cite b { font: 600 12px var(--mono); color: var(--accent); }
+  .m-composer { padding: 10px 12px 28px; border-top: 1px solid var(--line); background: var(--surface); display: grid; gap: 8px; }
+  .m-input { display: flex; gap: 8px; align-items: center; }
+  .m-input div { flex: 1; padding: 11px 14px; border: 1px solid #d8cdbd; border-radius: 14px; color: var(--muted); }
+  .m-input .send { width: 44px; height: 44px; padding: 0; justify-content: center; }
+
+  .sheet-backdrop { position: absolute; inset: 0; background: rgba(31,27,22,.35); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 640px; background: var(--paper); border-radius: 22px 22px 0 0; padding: 10px 18px 28px; display: grid; align-content: start; gap: 16px; }
+  .grab { width: 40px; height: 5px; border-radius: 99px; background: #cfc4b4; justify-self: center; }
+  .sheet h2 { margin: 0; font: 600 18px/1.2 var(--serif); }
+  .src-row { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .src-row .top { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .src-row .top b { font-weight: 600; }
+  .src-row .top span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .src-row small { font-size: 12.5px; color: var(--muted); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+  .status.ok { color: var(--ok); }
+  .status.busy { color: var(--warn); }
+
+  .onboard { width: 560px; background: var(--paper); border-radius: 16px; padding: 36px; box-shadow: 0 24px 48px rgba(0,0,0,.18); display: grid; gap: 22px; }
+  .onboard h2 { margin: 0; font: 600 26px/1.2 var(--serif); }
+  .onboard > p { margin: -12px 0 0; color: var(--ink-2); }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; counter-reset: s; }
+  .steps li { display: grid; grid-template-columns: 32px 1fr; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .steps .num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line); font: 600 13px/1 var(--sans); color: var(--muted); }
+  .steps .done .num { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .steps .now .num { border-color: var(--accent); color: var(--accent); }
+  .steps h3 { margin: 3px 0 2px; font-size: 15px; }
+  .steps p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .field { margin-top: 10px; display: flex; gap: 8px; }
+  .field input { flex: 1; padding: 10px 12px; border: 1px solid #d8cdbd; border-radius: 10px; background: var(--surface); }
+  .examples { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .examples button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font: 12.5px var(--mono); color: var(--ink-2); cursor: pointer; }
+  .progress-card { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: grid; gap: 8px; font-size: 13.5px; }
+  .progress-card .top { display: flex; justify-content: space-between; }
+  .demo { font-size: 12px; color: #6b6259; padding: 0 56px 32px; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<!-- ================= Desktop: Deep answer with evidence ================= -->
+<div class="desktop">
+  <nav class="rail" aria-label="Workspaces">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="4" width="24" height="18" rx="5" fill="#9c2f1f"/><path d="M7 10h12M7 14h8M7 18h10" stroke="#fbf8f3" stroke-width="2" stroke-linecap="round"/></svg>
+      Tubelore
+    </div>
+    <div>
+      <h2>Workspaces</h2>
+      <ul class="ws-list">
+        <li><a href="#" aria-current="page">Geopolitics <small>857</small></a></li>
+        <li><a href="#">Language learning <small>214</small></a></li>
+        <li><a href="#">Product talks <small>63</small></a></li>
+      </ul>
+    </div>
+    <button class="ghost" type="button"><span aria-hidden="true">＋</span> New workspace</button>
+    <div class="rail-foot">
+      <div class="meter">
+        <p><b>14 of 20</b> free questions left today</p>
+        <div class="bar" role="progressbar" aria-label="Free questions left" aria-valuemin="0" aria-valuemax="20" aria-valuenow="14"><i style="width:70%"></i></div>
+        <a href="#">Use your own API key</a>
+      </div>
+      <div class="me">
+        <div class="avatar" aria-hidden="true">BM</div>
+        <span>Bruno</span>
+        <button class="icon-btn" type="button" aria-label="Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <section class="center" aria-label="Conversation">
+    <header class="ws-head">
+      <div>
+        <h1>Geopolitics</h1>
+        <p>857 videos indexed from 3 sources</p>
+      </div>
+      <button class="chip" type="button"><span class="dot busy" aria-hidden="true"></span> Sources · 1 still indexing</button>
+    </header>
+
+    <div class="thread">
+      <div class="thread-inner">
+        <div class="q">¿Cómo cambió su visión sobre Rusia entre los videos más viejos y los más nuevos?</div>
+
+        <article class="a" aria-label="Answer">
+          <div class="a-meta"><span class="badge">Deep answer</span> 4 searches · 3 questions used</div>
+          <details class="trace">
+            <summary>How this answer was researched</summary>
+            <ol>
+              <li>Listed the oldest videos</li>
+              <li>Listed the newest videos</li>
+              <li>Searched <code>Rusia</code></li>
+              <li>Searched <code>OTAN Cáucaso</code></li>
+            </ol>
+          </details>
+          <div class="answer">
+            <p>En los videos más viejos, Rusia aparece sobre todo desde la historia y la religión: la legitimidad de los zares se explica como un mandato divino<a class="ref" href="#c1" data-c="1" aria-label="Citation 1">1</a> y la identidad del país se ata a la Iglesia ortodoxa<a class="ref" href="#c2" data-c="2" aria-label="Citation 2">2</a>.</p>
+            <p>En los videos de 2025 y 2026 el foco pasa a la estrategia actual. La expansión de la OTAN se presenta como la preocupación central del Kremlin<a class="ref" href="#c3" data-c="3" aria-label="Citation 3">3</a>, y el Cáucaso aparece como la nueva frontera en disputa<a class="ref" href="#c4" data-c="4" aria-label="Citation 4">4</a>.</p>
+          </div>
+          <div class="a-actions">
+            <button type="button">Copy</button>
+            <button type="button">Ask a follow-up</button>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <div class="composer">
+      <form onsubmit="return false">
+        <label class="sr" for="q1">Question</label>
+        <textarea id="q1" rows="2" placeholder="Ask about the videos in Geopolitics…"></textarea>
+        <div class="composer-row">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="seg" role="group" aria-label="Answer mode">
+              <button type="button" aria-pressed="false">Quick</button>
+              <button type="button" aria-pressed="true">Deep</button>
+            </div>
+            <span class="hint">Deep searches several times · uses 3 questions</span>
+          </div>
+          <button class="send" type="submit">Ask <span aria-hidden="true">↵</span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <aside class="evidence" aria-labelledby="ev-title">
+    <div class="ev-head">
+      <h2 id="ev-title">Evidence</h2>
+      <p>4 quotes, each checked against the transcript</p>
+    </div>
+    <ol class="ev-list">
+      <li class="card" id="c1">
+        <div class="card-top"><span class="n">1</span><div><h3>La dinastía Romanov y el origen del poder ruso</h3><p class="src">Zunzunegui · March 2024</p></div></div>
+        <blockquote>“los romanov son representantes de dios”</blockquote>
+        <a class="play" href="#">▶ Watch from <b>12:04</b></a>
+      </li>
+      <li class="card" id="c2">
+        <div class="card-top"><span class="n">2</span><div><h3>Rusia y la Iglesia ortodoxa</h3><p class="src">Zunzunegui · June 2024</p></div></div>
+        <blockquote>“los rusos para este momento son cristianos ortodoxos”</blockquote>
+        <a class="play" href="#">▶ Watch from <b>07:31</b></a>
+      </li>
+      <li class="card" id="c3">
+        <div class="card-top"><span class="n">3</span><div><h3>La OTAN frente a Rusia en 2025</h3><p class="src">Zunzunegui · February 2025</p></div></div>
+        <blockquote>“la expansión de la otan es la obsesión del kremlin”</blockquote>
+        <a class="play" href="#">▶ Watch from <b>18:42</b></a>
+      </li>
+      <li class="card" id="c4">
+        <div class="card-top"><span class="n">4</span><div><h3>El Cáucaso, el nuevo tablero</h3><p class="src">Zunzunegui · January 2026</p></div></div>
+        <blockquote>“el cáucaso vuelve a ser la frontera caliente”</blockquote>
+        <a class="play" href="#">▶ Watch from <b>05:10</b></a>
+      </li>
+    </ol>
+  </aside>
+</div>
+
+<!-- ================= Mobile + first run ================= -->
+<div class="board">
+  <div class="board-col">
+    <p class="label">Mobile · chat <span>— evidence becomes a swipeable row under the answer</span></p>
+    <div class="phone">
+      <div class="m-top">
+        <button class="icon-btn" type="button" aria-label="Open workspaces and sources">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="title"><b>Geopolitics</b><small>14 of 20 free questions left</small></div>
+        <div class="avatar" aria-hidden="true">BM</div>
+      </div>
+      <div class="m-thread">
+        <div class="q">¿Cómo cambió su visión sobre Rusia entre los videos más viejos y los más nuevos?</div>
+        <div class="a-meta"><span class="badge">Deep answer</span> 4 searches</div>
+        <div class="answer"><p>En los videos más viejos, Rusia aparece sobre todo desde la historia y la religión: la legitimidad de los zares se explica como un mandato divino<a class="ref" href="#" aria-label="Citation 1">1</a> y la identidad del país se ata a la Iglesia ortodoxa<a class="ref" href="#" aria-label="Citation 2">2</a>.</p></div>
+        <div class="m-cites" aria-label="Evidence">
+          <div class="m-cite"><b>1 · 12:04</b><br>La dinastía Romanov y el origen del poder ruso</div>
+          <div class="m-cite"><b>2 · 07:31</b><br>Rusia y la Iglesia ortodoxa</div>
+        </div>
+      </div>
+      <div class="m-composer">
+        <div class="seg" role="group" aria-label="Answer mode" style="justify-self:start">
+          <button type="button" aria-pressed="true">Quick</button>
+          <button type="button" aria-pressed="false">Deep · 3</button>
+        </div>
+        <div class="m-input"><div>Ask about Geopolitics…</div><button class="send" type="button" aria-label="Ask">↑</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board-col">
+    <p class="label">Mobile · navigation <span>— one sheet for workspaces and sources</span></p>
+    <div class="phone">
+      <div class="m-top">
+        <span class="icon-btn" aria-hidden="true"></span>
+        <div class="title"><b>Geopolitics</b><small>14 of 20 free questions left</small></div>
+        <div class="avatar" aria-hidden="true">BM</div>
+      </div>
+      <div class="sheet-backdrop"></div>
+      <div class="sheet" role="dialog" aria-label="Workspaces and sources">
+        <div class="grab" aria-hidden="true"></div>
+        <div>
+          <h2>Workspaces</h2>
+          <ul class="ws-list" style="margin-top:8px">
+            <li><a href="#" aria-current="page">Geopolitics <small>857</small></a></li>
+            <li><a href="#">Language learning <small>214</small></a></li>
+            <li><a href="#">Product talks <small>63</small></a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Sources in Geopolitics</h2>
+          <div class="src-row">
+            <div class="top"><b>Zunzunegui</b><span>539 / 542</span></div>
+            <div class="bar"><i style="width:99%;background:var(--ok)"></i></div>
+            <small><span class="status ok">● Up to date</span> · checked 2 h ago · 3 without captions</small>
+          </div>
+          <div class="src-row">
+            <div class="top"><b>Tom Bidgood</b><span>195 / 195</span></div>
+            <div class="bar"><i style="width:100%;background:var(--ok)"></i></div>
+            <small><span class="status ok">● Up to date</span> · checked 5 h ago</small>
+          </div>
+          <div class="src-row">
+            <div class="top"><b>CaspianReport</b><span>123 / 310</span></div>
+            <div class="bar"><i style="width:40%;background:#b7791f"></i></div>
+            <small><span class="status busy">● Indexing</span> · you can already ask about indexed videos</small>
+          </div>
+        </div>
+        <button class="ghost" type="button">＋ Add channel, playlist or video</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="board-col">
+    <p class="label">First run <span>— empty workspace guides the three steps</span></p>
+    <section class="onboard" aria-labelledby="ob-title">
+      <h2 id="ob-title">Let's fill Geopolitics</h2>
+      <p>Tubelore answers only from the videos you add here, and links every claim to the moment it was said.</p>
+      <ol class="steps">
+        <li class="done"><span class="num">✓</span><div><h3>Name your workspace</h3><p>Geopolitics</p></div></li>
+        <li class="now"><span class="num">2</span><div>
+          <h3>Add a channel, playlist or video</h3>
+          <p>Paste a YouTube link or a channel handle.</p>
+          <form class="field" onsubmit="return false">
+            <label class="sr" for="src1">Channel, playlist or video</label>
+            <input id="src1" value="@JMZunzu">
+            <button class="send" type="submit">Add source</button>
+          </form>
+          <div class="examples" aria-label="Examples"><button type="button">@handle</button><button type="button">youtube.com/playlist?list=…</button><button type="button">youtu.be/…</button></div>
+        </div></li>
+        <li><span class="num">3</span><div>
+          <h3>Ask your first question</h3>
+          <p>You can ask as soon as the first videos are indexed; the rest keep indexing in the background.</p>
+          <div class="progress-card">
+            <div class="top"><b>Zunzunegui</b><span style="color:var(--muted)">42 of 542 indexed</span></div>
+            <div class="bar" role="progressbar" aria-label="Zunzunegui progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8"><i style="width:8%;background:#b7791f"></i></div>
+          </div>
+        </div></li>
+      </ol>
+    </section>
+  </div>
+</div>
+<p class="demo">Demo content: video titles, quotes and counts are illustrative.</p>
+
+<script>
+  // Hovering or focusing a citation marker highlights its evidence card.
+  document.querySelectorAll('.desktop .ref').forEach(function (ref) {
+    var card = document.getElementById('c' + ref.dataset.c);
+    function on() { ref.classList.add('on'); card && card.classList.add('on'); }
+    function off() { ref.classList.remove('on'); card && card.classList.remove('on'); }
+    ref.addEventListener('mouseenter', on); ref.addEventListener('focus', on);
+    ref.addEventListener('mouseleave', off); ref.addEventListener('blur', off);
+  });
+  document.querySelectorAll('.seg').forEach(function (g) {
+    g.addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      g.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    });
+  });
+</script>
+</body>
+</html>

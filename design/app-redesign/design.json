@@ -1,0 +1,10 @@
+{
+  "title": "Tubelore app redesign",
+  "brief": "Full redesign of the Tubelore web app: identity, chat and citations (Deep answers), onboarding and sources, mobile layout. Each board shows the desktop chat with a Deep answer, mobile chat, mobile navigation and the first-run empty workspace. Demo content is illustrative.",
+  "feature": "odd/tasks/ui-redesign.md",
+  "artboards": [
+    { "file": "01-reading-room.html", "title": "Reading room", "tradeoff": "Warm editorial look with a permanent Evidence column next to the answer; best for reading and checking quotes, but three columns need a wide screen and it feels calmer than it feels fast", "width": 1440, "height": 1900 },
+    { "file": "02-studio.html", "title": "Studio", "tradeoff": "Dark, dense tool with sources always visible in the sidebar, a timed research trace and a citation table; fastest for power use, but less welcoming for first-time invitees, and ⌘K plus session history are new features", "width": 1440, "height": 1900 },
+    { "file": "03-clips.html", "title": "Clips", "tradeoff": "Single bright column with citations as video clip cards and sources moved to a Library tab; simplest and most mobile-friendly, but sources sit one click away and quotes get less room on desktop", "width": 1440, "height": 1900 }
+  ]
+}

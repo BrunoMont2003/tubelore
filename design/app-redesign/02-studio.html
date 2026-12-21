@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tubelore — Studio</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #151820;
+    --raised: #1b1f2a;
+    --line: #262b36;
+    --line-2: #323847;
+    --text: #e6e8ee;
+    --text-2: #c3c8d3;
+    --muted: #9aa3b2;
+    --accent: #5cc8ff;
+    --accent-ink: #06202e;
+    --accent-soft: rgba(92,200,255,.12);
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --r: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #07080b; font: 14px/1.5 var(--sans); color: var(--text); }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  kbd { font: 11.5px var(--mono); padding: 1px 6px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; color: var(--muted); }
+
+  .desktop { width: 1440px; height: 900px; display: grid; grid-template-columns: 296px 1fr; grid-template-rows: 52px 1fr; background: var(--bg); overflow: hidden; }
+
+  .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: -.01em; width: 264px; }
+  .cmd { flex: 1; max-width: 560px; display: flex; align-items: center; gap: 10px; padding: 7px 12px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--bg); color: var(--muted); cursor: text; }
+  .cmd span { flex: 1; }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 99px; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .ring { width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--accent) 0 70%, var(--line-2) 70% 100%); -webkit-mask: radial-gradient(circle 5px, transparent 98%, #000 100%); mask: radial-gradient(circle 5px, transparent 98%, #000 100%); }
+  .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #2a3242; color: var(--text); font: 600 12px/1 var(--sans); border: 1px solid var(--line-2); }
+
+  .side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .ws-switch { margin: 12px; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--raised); cursor: pointer; }
+  .ws-icon { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: #213447; color: var(--accent); font-weight: 700; font-size: 13px; }
+  .ws-switch div { flex: 1; min-width: 0; }
+  .ws-switch b { display: block; font-size: 14px; }
+  .ws-switch small { color: var(--muted); font-size: 12px; }
+  .sec { padding: 6px 12px 12px; }
+  .sec-h { display: flex; justify-content: space-between; align-items: center; padding: 6px 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .sec-h button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 5px; }
+  .sec-h button:hover { background: var(--raised); color: var(--text); }
+  .src { padding: 9px 8px; border-radius: 7px; display: grid; gap: 5px; }
+  .src:hover { background: var(--raised); }
+  .src .row { display: flex; align-items: center; gap: 8px; }
+  .src .row b { flex: 1; font-weight: 500; font-size: 13.5px; }
+  .src .row span { font: 12px var(--mono); color: var(--muted); }
+  .src .bar { height: 3px; border-radius: 99px; background: var(--line-2); overflow: hidden; }
+  .src .bar i { display: block; height: 100%; background: var(--ok); }
+  .src .bar.busy i { background: var(--warn); }
+  .src small { font-size: 12px; color: var(--muted); }
+  .st { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+  .st.ok { color: var(--ok); } .st.busy { color: var(--warn); }
+  .hist a { display: block; padding: 7px 8px; border-radius: 7px; color: var(--text-2); text-decoration: none; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist a:hover { background: var(--raised); }
+  .hist a[aria-current] { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .side-foot { margin-top: auto; padding: 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+  .side-foot button { flex: 1; padding: 8px; border: 1px solid var(--line-2); border-radius: var(--r); background: none; color: var(--text-2); cursor: pointer; font-size: 13px; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .thread { flex: 1; overflow: auto; padding: 28px 48px 8px; }
+  .inner { max-width: 820px; margin: 0 auto; display: grid; gap: 22px; }
+  .q { display: flex; gap: 12px; }
+  .q .avatar { flex: none; }
+  .q p { margin: 4px 0 0; font-size: 15px; font-weight: 500; }
+  .a { display: grid; gap: 14px; padding-left: 42px; }
+  .trace { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+  .trace summary { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; list-style: none; font-size: 13px; color: var(--text-2); }
+  .trace summary::-webkit-details-marker { display: none; }
+  .trace summary .tag { padding: 2px 8px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12px; }
+  .trace summary .time { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+  .trace ol { margin: 0; padding: 4px 12px 10px 12px; list-style: none; display: grid; gap: 0; border-top: 1px solid var(--line); }
+  .trace li { display: grid; grid-template-columns: 18px 110px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; position: relative; }
+  .trace li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); justify-self: center; }
+  .trace li code { font: 12.5px var(--mono); color: var(--accent); }
+  .trace li span { color: var(--text-2); }
+  .trace li em { font: normal 12px var(--mono); color: var(--muted); }
+  .answer { font-size: 15.5px; line-height: 1.7; color: var(--text); }
+  .answer p { margin: 0 0 12px; }
+  .ref { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 20px; margin: 0 2px; vertical-align: 1px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: 600 11.5px/20px var(--mono); text-decoration: none; }
+  .ref:hover, .ref.on { background: var(--accent); color: var(--accent-ink); }
+  table.cites { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .cites caption { text-align: left; padding: 0 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .cites th { text-align: left; font-weight: 500; color: var(--muted); padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+  .cites td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .cites tr:last-child td { border-bottom: 0; }
+  .cites tr.on td { background: var(--accent-soft); }
+  .cites td.n { font: 600 12px var(--mono); color: var(--accent); width: 36px; }
+  .cites td.t { width: 300px; }
+  .cites td.t b { display: block; font-weight: 500; color: var(--text); }
+  .cites td.t small { color: var(--muted); }
+  .cites td.q { color: var(--text-2); font-style: italic; }
+  .cites a.ts { font: 600 12px var(--mono); color: var(--accent); text-decoration: none; padding: 3px 7px; border: 1px solid var(--line-2); border-radius: 5px; white-space: nowrap; }
+  .cites a.ts:hover { border-color: var(--accent); }
+  .a-foot { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); }
+  .a-foot button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+  .a-foot button:hover { color: var(--text); }
+
+  .composer { padding: 12px 48px 20px; }
+  .composer form { max-width: 820px; margin: 0 auto; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel); }
+  .composer textarea { display: block; width: 100%; padding: 14px 16px 6px; border: 0; background: none; resize: none; outline: none; font: 15px/1.5 var(--sans); color: var(--text); }
+  .composer textarea::placeholder { color: var(--muted); }
+  .c-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px 12px; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; border: 1px solid var(--line-2); border-radius: 99px; background: none; cursor: pointer; font-size: 13px; color: var(--text-2); }
+  .toggle .sw { width: 28px; height: 16px; border-radius: 99px; background: var(--line-2); position: relative; }
+  .toggle .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+  .toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
+  .toggle[aria-pressed="true"] .sw { background: var(--accent); }
+  .toggle[aria-pressed="true"] .sw::after { transform: translateX(12px); background: var(--accent-ink); }
+  .c-hint { font-size: 12.5px; color: var(--muted); }
+  .send { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: var(--r); background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; }
+
+  /* ---------- Board ---------- */
+  .board { padding: 48px 56px 64px; display: flex; gap: 48px; align-items: flex-start; }
+  .board-col { display: grid; gap: 12px; }
+  .label { font: 600 13px/1 var(--sans); color: #c3c8d3; }
+  .label span { font-weight: 400; color: #9aa3b2; }
+  .phone { width: 390px; height: 800px; border-radius: 36px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 10px #2a2f3a, 0 24px 48px rgba(0,0,0,.5); position: relative; }
+  .m-top { display: flex; align-items: center; gap: 10px; padding: 46px 12px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .m-top .ws-switch { margin: 0; flex: 1; padding: 6px 8px; }
+  .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: var(--r); background: none; color: var(--text-2); cursor: pointer; flex: none; }
+  .m-thread { flex: 1; padding: 16px; display: grid; gap: 14px; align-content: start; overflow: hidden; }
+  .m-thread .a { padding-left: 0; }
+  .m-thread .answer { font-size: 15px; }
+  .m-cite { display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); font-size: 13px; }
+  .m-cite .n { font: 600 12px var(--mono); color: var(--accent); }
+  .m-cite b { font-weight: 500; }
+  .m-cite a { font: 600 12px var(--mono); color: var(--accent); text-decoration: none; }
+  .m-composer { padding: 10px 12px 28px; border-top: 1px solid var(--line); background: var(--panel); display: flex; gap: 8px; align-items: center; }
+  .m-composer .input { flex: 1; padding: 11px 12px; border: 1px solid var(--line-2); border-radius: 10px; color: var(--muted); }
+  .m-composer .send { margin: 0; width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .tabs { display: flex; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: 22px; }
+  .tabs a { flex: 1; display: grid; justify-items: center; gap: 2px; padding: 8px 0; font-size: 11.5px; color: var(--muted); text-decoration: none; }
+  .tabs a[aria-current] { color: var(--accent); }
+  .m-page { flex: 1; padding: 16px 12px; display: grid; gap: 4px; align-content: start; overflow: hidden; }
+  .m-page h2 { margin: 4px 4px 8px; font-size: 20px; }
+  .add { display: flex; gap: 8px; margin: 4px 0 12px; }
+  .add input { flex: 1; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--bg); color: var(--text); }
+  .add input::placeholder { color: var(--muted); }
+  .add button { padding: 0 14px; border: 0; border-radius: var(--r); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+  .onboard { width: 600px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; box-shadow: 0 24px 48px rgba(0,0,0,.5); }
+  .ob-body { padding: 32px; display: grid; gap: 20px; }
+  .ob-body h2 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+  .ob-body > p { margin: -10px 0 0; color: var(--text-2); }
+  .check { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .check li { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .check li:last-child { border-bottom: 0; }
+  .check .box { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line-2); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+  .check .done .box { background: var(--ok); border-color: var(--ok); color: #052e16; }
+  .check .now { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
+  .check b { font-weight: 600; }
+  .check small { display: block; color: var(--muted); font-size: 12.5px; }
+  .check .done b { color: var(--muted); text-decoration: line-through; }
+  .check .act { padding: 6px 12px; border-radius: var(--r); border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
+  .check .wait { font: 12px var(--mono); color: var(--muted); }
+  .ob-tip { display: flex; gap: 10px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 10px; font-size: 13px; color: var(--text-2); }
+  .demo { font-size: 12px; color: #9aa3b2; padding: 0 56px 32px; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="desktop">
+  <header class="top">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4" fill="none" stroke="#5cc8ff" stroke-width="2"/><path d="M10 9.5v5l4.5-2.5z" fill="#5cc8ff"/></svg>
+      Tubelore
+    </div>
+    <div class="cmd" role="button" tabindex="0" aria-label="Search or jump to a workspace">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Jump to a workspace, source or past question…</span><kbd>⌘K</kbd>
+    </div>
+    <div class="top-right">
+      <span class="pill"><span class="ring" aria-hidden="true"></span>14 / 20 free today</span>
+      <button class="avatar" type="button" aria-label="Account menu: Bruno">BM</button>
+    </div>
+  </header>
+
+  <nav class="side" aria-label="Workspace">
+    <button class="ws-switch" type="button" aria-haspopup="listbox" aria-label="Switch workspace, current Geopolitics">
+      <span class="ws-icon" aria-hidden="true">G</span>
+      <div><b>Geopolitics</b><small>857 videos · 3 sources</small></div>
+      <span aria-hidden="true" style="color:var(--muted)">⌄</span>
+    </button>
+
+    <div class="sec">
+      <div class="sec-h">Sources <button type="button" aria-label="Add source">＋</button></div>
+      <div class="src">
+        <div class="row"><b>Zunzunegui</b><span>539/542</span></div>
+        <div class="bar"><i style="width:99%"></i></div>
+        <small><span class="st ok">● Up to date</span> · checked 2h ago</small>
+      </div>
+      <div class="src">
+        <div class="row"><b>Tom Bidgood</b><span>195/195</span></div>
+        <div class="bar"><i style="width:100%"></i></div>
+        <small><span class="st ok">● Up to date</span> · checked 5h ago</small>
+      </div>
+      <div class="src">
+        <div class="row"><b>CaspianReport</b><span>123/310</span></div>
+        <div class="bar busy"><i style="width:40%"></i></div>
+        <small><span class="st busy">● Indexing</span> · 187 pending</small>
+      </div>
+    </div>
+
+    <div class="sec hist">
+      <div class="sec-h">This session</div>
+      <a href="#" aria-current="true">Visión sobre Rusia: viejos vs nuevos</a>
+      <a href="#">Qué dice Tom sobre el Ártico</a>
+      <a href="#">Resumen de videos sobre Irán</a>
+    </div>
+
+    <div class="side-foot">
+      <button type="button">Settings</button>
+      <button type="button">Telegram</button>
+    </div>
+  </nav>
+
+  <main class="main">
+    <div class="thread">
+      <div class="inner">
+        <div class="q"><span class="avatar" aria-hidden="true">BM</span><p>¿Cómo cambió su visión sobre Rusia entre los videos más viejos y los más nuevos?</p></div>
+
+        <article class="a" aria-label="Answer">
+          <details class="trace" open>
+            <summary><span class="tag">Deep</span> Research trace · 4 steps <span class="time">24.7s · 3 questions</span></summary>
+            <ol>
+              <li><code>list_videos</code><span>Oldest videos in the workspace</span><em>1.2s</em></li>
+              <li><code>list_videos</code><span>Newest videos in the workspace</span><em>0.9s</em></li>
+              <li><code>search</code><span>“Rusia”</span><em>2.4s</em></li>
+              <li><code>search</code><span>“OTAN Cáucaso”</span><em>2.1s</em></li>
+            </ol>
+          </details>
+
+          <div class="answer">
+            <p>En los videos más viejos, Rusia aparece sobre todo desde la historia y la religión: la legitimidad de los zares se explica como un mandato divino<a class="ref" href="#r1" data-c="1">1 · 12:04</a> y la identidad del país se ata a la Iglesia ortodoxa<a class="ref" href="#r2" data-c="2">2 · 07:31</a>.</p>
+            <p>En los videos de 2025 y 2026 el foco pasa a la estrategia actual. La expansión de la OTAN se presenta como la preocupación central del Kremlin<a class="ref" href="#r3" data-c="3">3 · 18:42</a>, y el Cáucaso aparece como la nueva frontera en disputa<a class="ref" href="#r4" data-c="4">4 · 05:10</a>.</p>
+          </div>
+
+          <table class="cites">
+            <caption>4 citations · verified against transcripts</caption>
+            <thead><tr><th>#</th><th>Video</th><th>Quote</th><th>Time</th></tr></thead>
+            <tbody>
+              <tr id="r1"><td class="n">1</td><td class="t"><b>La dinastía Romanov y el origen del poder ruso</b><small>Zunzunegui · Mar 2024</small></td><td class="q">“los romanov son representantes de dios”</td><td><a class="ts" href="#">▶ 12:04</a></td></tr>
+              <tr id="r2"><td class="n">2</td><td class="t"><b>Rusia y la Iglesia ortodoxa</b><small>Zunzunegui · Jun 2024</small></td><td class="q">“los rusos para este momento son cristianos ortodoxos”</td><td><a class="ts" href="#">▶ 07:31</a></td></tr>
+              <tr id="r3"><td class="n">3</td><td class="t"><b>La OTAN frente a Rusia en 2025</b><small>Zunzunegui · Feb 2025</small></td><td class="q">“la expansión de la otan es la obsesión del kremlin”</td><td><a class="ts" href="#">▶ 18:42</a></td></tr>
+              <tr id="r4"><td class="n">4</td><td class="t"><b>El Cáucaso, el nuevo tablero</b><small>Zunzunegui · Jan 2026</small></td><td class="q">“el cáucaso vuelve a ser la frontera caliente”</td><td><a class="ts" href="#">▶ 05:10</a></td></tr>
+            </tbody>
+          </table>
+          <div class="a-foot"><button type="button">Copy answer</button><button type="button">Copy with citations</button></div>
+        </article>
+      </div>
+    </div>
+
+    <div class="composer">
+      <form onsubmit="return false">
+        <label class="sr" for="q2">Question</label>
+        <textarea id="q2" rows="2" placeholder="Ask a follow-up…"></textarea>
+        <div class="c-row">
+          <button class="toggle" type="button" aria-pressed="true"><span class="sw" aria-hidden="true"></span>Deep</button>
+          <span class="c-hint">Searches several times · uses 3 questions</span>
+          <button class="send" type="submit">Ask <kbd style="border-color:rgba(6,32,46,.35);color:var(--accent-ink)">↵</kbd></button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<div class="board">
+  <div class="board-col">
+    <p class="label">Mobile · chat <span>— citations collapse to rows, trace stays one tap away</span></p>
+    <div class="phone">
+      <div class="m-top">
+        <button class="ws-switch" type="button" aria-label="Switch workspace, current Geopolitics">
+          <span class="ws-icon" aria-hidden="true">G</span>
+          <div><b>Geopolitics</b><small>14 / 20 free today</small></div>
+          <span aria-hidden="true" style="color:var(--muted)">⌄</span>
+        </button>
+      </div>
+      <div class="m-thread">
+        <div class="q"><span class="avatar" aria-hidden="true">BM</span><p>¿Cómo cambió su visión sobre Rusia entre los videos más viejos y los más nuevos?</p></div>
+        <article class="a">
+          <details class="trace"><summary><span class="tag">Deep</span> 4 steps <span class="time">24.7s</span></summary></details>
+          <div class="answer"><p>En los videos más viejos, Rusia aparece desde la historia y la religión: los zares como mandato divino<a class="ref" href="#">1</a> y la identidad atada a la Iglesia ortodoxa<a class="ref" href="#">2</a>.</p></div>
+          <div class="m-cite"><span class="n">1</span><b>La dinastía Romanov y el origen del poder ruso</b><a href="#">12:04</a></div>
+          <div class="m-cite"><span class="n">2</span><b>Rusia y la Iglesia ortodoxa</b><a href="#">07:31</a></div>
+        </article>
+      </div>
+      <div class="m-composer">
+        <button class="icon-btn" type="button" aria-label="Deep mode on" aria-pressed="true" style="border-color:var(--accent);color:var(--accent);font-weight:600;font-size:12px">Deep</button>
+        <div class="input">Ask a follow-up…</div>
+        <button class="send" type="button" aria-label="Ask">↑</button>
+      </div>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#" aria-current="page"><span aria-hidden="true">💬</span>Ask</a>
+        <a href="#"><span aria-hidden="true">▤</span>Sources</a>
+        <a href="#"><span aria-hidden="true">⚙</span>Settings</a>
+      </nav>
+    </div>
+  </div>
+
+  <div class="board-col">
+    <p class="label">Mobile · sources tab <span>— progress and add in one place</span></p>
+    <div class="phone">
+      <div class="m-top">
+        <button class="ws-switch" type="button" aria-label="Switch workspace, current Geopolitics">
+          <span class="ws-icon" aria-hidden="true">G</span>
+          <div><b>Geopolitics</b><small>857 videos · 3 sources</small></div>
+          <span aria-hidden="true" style="color:var(--muted)">⌄</span>
+        </button>
+      </div>
+      <div class="m-page">
+        <h2>Sources</h2>
+        <form class="add" onsubmit="return false"><label class="sr" for="m-add">Channel, playlist or video</label><input id="m-add" placeholder="@handle, playlist or video URL"><button type="submit">Add</button></form>
+        <div class="src"><div class="row"><b>Zunzunegui</b><span>539/542</span></div><div class="bar"><i style="width:99%"></i></div><small><span class="st ok">● Up to date</span> · checked 2h ago · 3 without captions</small></div>
+        <div class="src"><div class="row"><b>Tom Bidgood</b><span>195/195</span></div><div class="bar"><i style="width:100%"></i></div><small><span class="st ok">● Up to date</span> · checked 5h ago</small></div>
+        <div class="src"><div class="row"><b>CaspianReport</b><span>123/310</span></div><div class="bar busy"><i style="width:40%"></i></div><small><span class="st busy">● Indexing</span> · 187 pending · ask about indexed videos anytime</small></div>
+      </div>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#"><span aria-hidden="true">💬</span>Ask</a>
+        <a href="#" aria-current="page"><span aria-hidden="true">▤</span>Sources</a>
+        <a href="#"><span aria-hidden="true">⚙</span>Settings</a>
+      </nav>
+    </div>
+  </div>
+
+  <div class="board-col">
+    <p class="label">First run <span>— setup checklist replaces the empty thread</span></p>
+    <section class="onboard" aria-labelledby="ob2">
+      <div class="ob-body">
+        <h2 id="ob2">Set up Geopolitics</h2>
+        <p>Answers come only from videos you add, with a timestamp for every quote.</p>
+        <ol class="check">
+          <li class="done"><span class="box">✓</span><div><b>Create a workspace</b><small>Geopolitics</small></div><span></span></li>
+          <li class="done"><span class="box">✓</span><div><b>Add a source</b><small>@JMZunzu · 542 videos found</small></div><span></span></li>
+          <li class="now"><span class="box" aria-hidden="true"></span><div><b>Wait for the first videos</b><small>42 of 542 indexed · updates automatically</small></div><span class="wait">8%</span></li>
+          <li><span class="box" aria-hidden="true"></span><div><b>Ask your first question</b><small>Available as soon as a video is indexed</small></div><button class="act" type="button">Ask now</button></li>
+          <li><span class="box" aria-hidden="true"></span><div><b>Connect Telegram</b><small>Optional · ask from your phone</small></div><span class="wait">Optional</span></li>
+        </ol>
+        <div class="ob-tip"><span aria-hidden="true">⌘K</span><span>Jump between workspaces, sources and past questions from anywhere.</span></div>
+      </div>
+    </section>
+  </div>
+</div>
+<p class="demo">Demo content: video titles, quotes, timings and counts are illustrative.</p>
+
+<script>
+  document.querySelectorAll('.desktop .ref').forEach(function (ref) {
+    var row = document.getElementById('r' + ref.dataset.c);
+    function on() { ref.classList.add('on'); row && row.classList.add('on'); }
+    function off() { ref.classList.remove('on'); row && row.classList.remove('on'); }
+    ref.addEventListener('mouseenter', on); ref.addEventListener('focus', on);
+    ref.addEventListener('mouseleave', off); ref.addEventListener('blur', off);
+  });
+  document.querySelectorAll('.toggle').forEach(function (t) {
+    t.addEventListener('click', function () { t.setAttribute('aria-pressed', String(t.getAttribute('aria-pressed') !== 'true')); });
+  });
+</script>
+</body>
+</html>
