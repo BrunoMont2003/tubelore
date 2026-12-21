@@ -74,6 +74,7 @@ export type AnswerEvent =
   | ({ type: "step" } & AnswerStep)
   | { type: "token"; text: string }
   | { type: "citation"; citation: Citation }
+  | { type: "notice"; code: string; message: string }
   | { type: "done"; dropped_citations: number; retrieved: number }
   | { type: "error"; message: string };
 
@@ -81,7 +82,7 @@ export type AnswerStatus = "streaming" | "done" | "error";
 
 export type ChatTurn =
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string; citations: Citation[]; status: AnswerStatus; error?: string; steps: AnswerStep[] };
+  | { role: "assistant"; content: string; citations: Citation[]; status: AnswerStatus; error?: string; steps: AnswerStep[]; notice?: string };
 
 export type TelegramStatus =
   | { bot_username: string; linked: false }

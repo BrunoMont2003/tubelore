@@ -99,6 +99,52 @@ describe("streamAnswer deep option", () => {
   });
 });
 
+describe("streamAnswer notice", () => {
+  it("parses notice events, unknown codes unchanged", async () => {
+    const sse =
+      `event: notice\ndata: ${JSON.stringify({ code: "reduced", message: "Shorter now" })}\n\n` +
+      `event: notice\ndata: ${JSON.stringify({ code: "future_code", message: "New" })}\n\n` +
+      tok("x");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream({ start: (c) => (c.enqueue(enc.encode(sse)), c.close()) }), { status: 200 })),
+    );
+    const out = [];
+    for await (const ev of streamAnswer("w1", [{ role: "user", content: "hi" }])) out.push(ev);
+    expect(out).toEqual([
+      { type: "notice", code: "reduced", message: "Shorter now" },
+      { type: "notice", code: "future_code", message: "New" },
+      { type: "token", text: "x" },
+    ]);
+  });
+});
+
+describe("notice note", () => {
+  const MESSAGE = "Deep answers are shorter right now. Add your own API key in Settings for fuller answers.";
+
+  it("shows the message above the answer text and keeps it once tokens arrive", async () => {
+    render(<App />);
+    await ask("compare");
+    const s = streams[0]!;
+    s.push(`event: notice\ndata: ${JSON.stringify({ code: "reduced", message: MESSAGE })}\n\n`);
+    s.push(tok("Answer"));
+    const note = await screen.findByText(MESSAGE);
+    const answer = await screen.findByText("Answer");
+    expect(note.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note.className).toContain("amber");
+    s.close();
+  });
+
+  it("shows no note when the stream has none", async () => {
+    render(<App />);
+    await ask("hello");
+    streams[0]!.push(tok("Answer"));
+    await screen.findByText("Answer");
+    expect(screen.queryByText(/Add your own API key/)).not.toBeInTheDocument();
+    streams[0]!.close();
+  });
+});
+
 describe("Deep toggle", () => {
   it("is off by default: no hint, aria-pressed false, question sent without deep", async () => {
     render(<App />);

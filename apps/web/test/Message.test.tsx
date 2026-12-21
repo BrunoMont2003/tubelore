@@ -66,3 +66,22 @@ describe("AssistantMessage steps", () => {
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 });
+
+describe("AssistantMessage notice", () => {
+  it("shows the notice as an amber note above the text", () => {
+    render(<AssistantMessage text="Answer" citations={[]} status="done" notice="Shorter now" />);
+    const note = screen.getByText("Shorter now");
+    expect(note.className).toContain("amber");
+    expect(note.compareDocumentPosition(screen.getByText("Answer")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows the notice while waiting for the first token", () => {
+    render(<AssistantMessage text="" citations={[]} status="streaming" notice="Shorter now" />);
+    expect(screen.getByText("Shorter now")).toBeInTheDocument();
+  });
+
+  it("renders no note without a notice", () => {
+    render(<AssistantMessage text="Answer" citations={[]} status="done" />);
+    expect(document.querySelector('[class*="amber"]')).toBeNull();
+  });
+});

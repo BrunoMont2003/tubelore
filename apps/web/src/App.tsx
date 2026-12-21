@@ -173,6 +173,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
       const payload = history.map(({ role, content }) => ({ role, content }));
       for await (const ev of streamAnswer(workspaceId, payload, ctl.signal, { deep })) {
         if (ev.type === "step") patchLast((a) => ({ ...a, steps: [...a.steps, { tool: ev.tool, input: ev.input }] }));
+        else if (ev.type === "notice") patchLast((a) => ({ ...a, notice: ev.message }));
         else if (ev.type === "token") patchLast((a) => ({ ...a, content: a.content + ev.text }));
         else if (ev.type === "citation") patchLast((a) => ({ ...a, citations: [...a.citations, ev.citation] }));
         else if (ev.type === "error") patchLast((a) => ({ ...a, status: "error", error: ev.message }));
@@ -328,7 +329,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
               {t.content}
             </div>
           ) : (
-            <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} steps={t.steps} />
+            <AssistantMessage key={i} text={t.content} citations={t.citations} status={t.status} error={t.error} steps={t.steps} notice={t.notice} />
           ),
         )}
         {quotaNotice && (
