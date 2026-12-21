@@ -1,5 +1,6 @@
-import type { Usage, User, Workspace } from "../../lib/types";
+import type { SourceProgress, Usage, User, Workspace } from "../../lib/types";
 import { Avatar } from "./Avatar";
+import { ChannelsSection } from "./ChannelsSection";
 import { NewWorkspace } from "./NewWorkspace";
 import { SettingsIcon } from "./SettingsIcon";
 import { UsageMeter } from "./UsageMeter";
@@ -25,12 +26,18 @@ export interface RailProps {
   busy: boolean;
   onSelect: (id: string) => void;
   onCreate: (name: string) => Promise<void>;
+  /** Sources of the active workspace; the Channels section appears once they are loaded. */
+  sources?: SourceProgress[] | null;
+  /** Source whose library is open, if any. */
+  libraryId?: string | null;
+  onOpenLibrary?: (sourceId: string | null) => void;
+  onAddSource?: (ref: string) => Promise<void>;
   onOpenSettings: () => void;
   onSignOut: () => void;
 }
 
 /** Desktop navigation column: workspaces, usage and account. */
-export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, onOpenSettings, onSignOut }: RailProps) {
+export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, sources, libraryId = null, onOpenLibrary, onAddSource, onOpenSettings, onSignOut }: RailProps) {
   return (
     <nav aria-label="Workspaces" className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-line bg-paper-2 px-3.5 py-5">
       <Brand />
@@ -39,6 +46,9 @@ export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCrea
         <WorkspaceList workspaces={workspaces ?? []} activeId={activeId} disabled={busy} onSelect={onSelect} />
       </div>
       {workspaces && workspaces.length > 0 && <NewWorkspace onCreate={onCreate} />}
+      {sources && onOpenLibrary && onAddSource && (
+        <ChannelsSection sources={sources} activeId={libraryId} onOpen={onOpenLibrary} onAddSource={onAddSource} />
+      )}
       <div className="mt-auto grid gap-3">
         <UsageMeter usage={usage} onOwnKey={onOpenSettings} />
         <div className="flex items-center gap-2.5 px-2 py-1.5">

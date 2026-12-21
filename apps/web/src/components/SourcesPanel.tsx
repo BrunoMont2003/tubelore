@@ -2,12 +2,12 @@ import { formatRelative } from "../lib/time";
 import type { SourceProgress } from "../lib/types";
 
 /** Percent of a source's videos in a final state (indexed, or no captions to index). */
-function percentDone(s: SourceProgress): number {
+export function percentDone(s: SourceProgress): number {
   if (s.videos_total === 0) return 0;
   return Math.round(((s.videos_indexed + s.videos_no_captions) / s.videos_total) * 100);
 }
 
-function details(s: SourceProgress): string[] {
+export function details(s: SourceProgress): string[] {
   const out: string[] = [];
   if (s.videos_pending > 0) out.push(`${s.videos_pending} pending`);
   if (s.videos_failed > 0) out.push(`${s.videos_failed} failed`);
@@ -16,12 +16,12 @@ function details(s: SourceProgress): string[] {
 }
 
 /** Short state label shown next to the sync text; null before the first check (the sync text says so). */
-function statusLabel(s: SourceProgress): { text: string; done: boolean } | null {
+export function statusLabel(s: SourceProgress): { text: string; done: boolean } | null {
   if (!s.last_synced_at) return null;
   return s.videos_pending > 0 ? { text: "Indexing", done: false } : { text: "Up to date", done: true };
 }
 
-function syncStatus(s: SourceProgress, now: Date): string {
+export function syncStatus(s: SourceProgress, now: Date): string {
   if (!s.last_synced_at) return "Waiting for the first check";
   const checked = `Checked ${formatRelative(s.last_synced_at, now)}`;
   return s.next_sync_at ? `${checked} · next check ${formatRelative(s.next_sync_at, now)}` : checked;

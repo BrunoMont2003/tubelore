@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
 import { App } from "../src/App";
@@ -186,7 +186,7 @@ describe("workspaces and sources", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Sources/ }));
     fireEvent.change(await screen.findByLabelText("Channel, playlist or video"), { target: { value: " @new " } });
     fireEvent.click(screen.getByRole("button", { name: "Add source" }));
-    expect(await screen.findByText("@new")).toBeInTheDocument();
+    expect(await within(screen.getByRole("region", { name: "Sources" })).findByText("@new")).toBeInTheDocument();
     expect(bodyOf("POST /v1/workspaces/w1/sources")).toEqual({ ref: "@new" });
     expect(screen.getByLabelText("Channel, playlist or video")).toHaveValue("");
   });
