@@ -85,6 +85,8 @@ async def test_stream_replaces_markers_and_emits_citation():
             "quote": "porque es la estrategia más sencilla",
             "start_s": 14,
             "url": "https://www.youtube.com/watch?v=abc123&t=14s",
+            "channel": None,
+            "published_at": None,
         }
     ]
     assert events[-1] == (
@@ -92,6 +94,15 @@ async def test_stream_replaces_markers_and_emits_citation():
         {"dropped_citations": 0, "retrieved": 1, "usage": None},
     )
     assert events.index(("citation", citations[0])) < events.index(("token", {"text": "[1]"}))
+
+
+async def test_citation_event_carries_channel_and_iso_published_at():
+    published = datetime(2024, 3, 5, 12, 30, tzinfo=UTC)
+    c = replace(chunk(), channel="Canal Uno", published_at=published)
+    events = await collect([f"x {MARKER}"], [c])
+    (citation,) = [d for e, d in events if e == "citation"]
+    assert citation["channel"] == "Canal Uno"
+    assert citation["published_at"] == "2024-03-05T12:30:00+00:00"
 
 
 async def test_repeated_citation_reuses_number_and_numbers_by_first_appearance():

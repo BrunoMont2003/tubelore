@@ -70,3 +70,55 @@ def test_result_shape_fusion_and_k(conn, embedder, seed):
 def test_empty_workspace_returns_nothing(conn, embedder, seed):
     ws = seed([])
     assert hybrid_search(conn, embedder, ws, "anything") == []
+
+
+def _video_row_id(conn, youtube_id):
+    return conn.execute("select id from videos where youtube_id = %s", (youtube_id,)).fetchone()[0]
+
+
+def _add_source(conn, ws, video_id, kind, title, created_at):
+    src = conn.execute(
+        "insert into sources (workspace_id, kind, youtube_ref, title, created_at)"
+        " values (%s, %s, %s, %s, %s) returning id",
+        (ws, kind, uid(), title, created_at),
+    ).fetchone()[0]
+    conn.execute("insert into source_videos values (%s, %s)", (src, video_id))
+
+
+def test_channel_is_the_title_of_the_workspace_channel_source(conn, embedder, seed):
+    video = _video(["el gato duerme en el sofá"])
+    ws = seed([video])
+    vid = _video_row_id(conn, video["youtube_id"])
+    conn.execute(
+        "update sources set title = 'Canal Uno', created_at = '2024-02-01' where workspace_id = %s",
+        (ws,),
+    )
+    # an older playlist holding the same video loses to the channel source
+    _add_source(conn, ws, vid, "playlist", "Lista vieja", "2024-01-01")
+    hits = hybrid_search(conn, embedder, ws, "el gato duerme en el sofá")
+    assert [h.channel for h in hits] == ["Canal Uno"]
+
+
+def test_channel_falls_back_to_oldest_source_and_never_leaks_across_workspaces(
+    conn, embedder, seed
+):
+    video = _video(["el gato duerme en el sofá"])
+    ws = seed([video])
+    vid = _video_row_id(conn, video["youtube_id"])
+    conn.execute(
+        "update sources set kind = 'playlist', title = 'Nueva', created_at = '2024-03-01'"
+        " where workspace_id = %s",
+        (ws,),
+    )
+    _add_source(conn, ws, vid, "playlist", "Antigua", "2024-01-01")
+    other_ws = seed([_video(["otra cosa"])])
+    _add_source(conn, other_ws, vid, "channel", "Ajeno", "2023-01-01")
+    hits = hybrid_search(conn, embedder, ws, "el gato duerme en el sofá")
+    assert [h.channel for h in hits] == ["Antigua"]
+
+
+def test_channel_and_published_at_pass_through_null(conn, embedder, seed):
+    ws = seed([_video(["el gato duerme en el sofá"])])
+    (hit,) = hybrid_search(conn, embedder, ws, "el gato duerme en el sofá")
+    assert hit.channel is None  # the seeded source has no title yet
+    assert hit.published_at is None

@@ -96,6 +96,8 @@ async def test_full_event_sequence(pool, embedder, seeded):
         "quote": QUOTE,
         "start_s": 14,
         "url": f"https://www.youtube.com/watch?v={vid}&t=14s",
+        "channel": None,
+        "published_at": None,
     }
     assert events[-1][1] == {"dropped_citations": 1, "retrieved": 1, "usage": None}
     model, messages = llm.calls[0]

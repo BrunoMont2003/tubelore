@@ -492,3 +492,24 @@ async def test_final_answer_context_has_publication_dates(pool, embedder, seed, 
     system = messages[0]["content"]
     assert "(video: Viejo, 2020-01-02)" in system
     assert "(video: Sin fecha, date unknown)" in system
+
+
+async def test_deep_citation_carries_channel_and_published_at(pool, embedder, seed, conn):
+    vid = video("Titulado", [QUOTE])
+    ws = seed([vid])
+    conn.execute(
+        "update videos set published_at = '2024-03-05T12:30:00+00:00' where youtube_id = %s",
+        (vid["youtube_id"],),
+    )
+    conn.execute("update sources set title = 'Canal Uno' where workspace_id = %s", (ws,))
+    llm = FakeToolLLM(
+        [
+            turn(call("read_video", youtube_id=vid["youtube_id"])),
+            ToolTurn(text="listo", tool_calls=[], usage=USAGE),
+        ],
+        parts=[f'[[1: "{QUOTE}"]]'],
+    )
+    events = await post(pool, embedder, llm, deep_body(ws))
+    (citation,) = [d for e, d in events if e == "citation"]
+    assert citation["channel"] == "Canal Uno"
+    assert citation["published_at"] == "2024-03-05T12:30:00+00:00"
