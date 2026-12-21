@@ -149,7 +149,10 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     };
   }, [workspaceId, refresh]);
 
-  useEffect(() => bottom.current?.scrollIntoView?.({ behavior: "smooth" }), [turns]);
+  // Braces matter: Chrome 159+ returns a Promise from scrollIntoView, which React would call as the cleanup.
+  useEffect(() => {
+    bottom.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, [turns]);
 
   function patchLast(patch: (a: Assistant) => Assistant) {
     setTurns((t) => {
