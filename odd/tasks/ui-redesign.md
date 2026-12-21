@@ -15,14 +15,14 @@ Branch: `feat/ui-redesign`. Design artifacts: `design/app-redesign/`.
 
 | ID | Specs | Task | Route | Status | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | S1–S4 | Three HTML design directions in `design/app-redesign/` (desktop chat with Deep answer and citations, mobile chat, first-run onboarding) | inline | done | uncommitted |
+| T1 | S1–S4 | Three HTML design directions in `design/app-redesign/` (desktop chat with Deep answer and citations, mobile chat, first-run onboarding) | inline | done | d8047f8 |
 | T2 | S4, S5 | User picks a direction (or a mix) and gives feedback | user | done | |
-| T3 | S5 | Design tokens in `apps/web/src/index.css` (`@theme`) + `design/system.md` from the chosen direction | inline | done | uncommitted |
-| T4 | S5 | App shell: workspace rail, header, usage meter, responsive mobile sheet, first-run onboarding | writer A | done (browser check pending) | uncommitted |
-| T5 | S5 | Chat: answer reading, citation markers, Evidence column, Deep trace, composer with Quick/Deep, quota/notice states | writer A | done (browser check pending) | uncommitted |
-| T6 | S5 | Sources panel and add form restyle (rows, progress, status labels) | writer B | done | uncommitted |
-| T7 | S5 | Sign-in, Settings (BYOK) and Telegram restyle | writer B | done | uncommitted |
-| T8 | S3 | Docs (README screenshots) and chained PR delivery | tbd | open | |
+| T3 | S5 | Design tokens in `apps/web/src/index.css` (`@theme`) + `design/system.md` from the chosen direction | inline | done | f099061 (tokens), d8047f8 (system.md) |
+| T4 | S5 | App shell: workspace rail, header, usage meter, responsive mobile sheet, first-run onboarding | writer A | done | 8c16979, 53c966c |
+| T5 | S5 | Chat: answer reading, citation markers, Evidence column, Deep trace, composer with Quick/Deep, quota/notice states | writer A | done | 446a117 |
+| T6 | S5 | Sources panel and add form restyle (rows, progress, status labels) | writer B | done | f099061 (panels), 8c16979 (onboarding) |
+| T7 | S5 | Sign-in, Settings (BYOK) and Telegram restyle | writer B | done | f099061 |
+| T8 | S3 | Docs (README screenshots) and chained PR delivery | inline | in progress | see L13 |
 
 Implementation tasks T3–T8 are refined after T2; existing behavior and tests (web 125) stay green, only presentation and layout change unless the user asks otherwise.
 
@@ -45,3 +45,4 @@ Implementation tasks T3–T8 are refined after T2; existing behavior and tests (
 - **L10 (2026-12-21, user: "si" to the hotfix proposal "rama desde main, commit, PR"):** Hotfix for the scrollIntoView crash made separately from the redesign, in a temp worktree from origin/main (fb5fd2e) on `fix/scroll-into-view-promise`: RED on main (same TypeError) → GREEN, web 126 passed, typecheck 0, build ok. Commit 8ec2b88, PR #63. The redesign branch carries the same fix (uncommitted); it will be identical to main's after #63 merges.
 - **L11 (2026-12-21, user: "si mergea"):** PR #63 CI green (node + python, both runs; images skipped off main) → merged into main as eefcec7, branch deleted (local, remote, temp worktree). Main CI run 50863866939 publishes the images; the VM deployer rolls out on its timer.
 - **L12 (2026-12-21):** Main CI 50863866939 green, images published. VM deployed eefcec7 at 18:01:54 UTC (`tubelore-deploy: deployed eefcec7…`); web, gateway, brain, worker on `sha-eefcec7`, brain healthy. One 502 seen during the container recreate, then public `/` 200 and `/v1/me` 401 (anonymous). Served bundle `index-CYpHpkeJ.js` contains the block-bodied effect (`useEffect(()=>{…scrollIntoView…},[H])`). Not verified: a signed-in session on Chrome 159 in production.
+- **L13 (2026-12-21, user: "si" to commits + chained PRs + README screenshots):** Branch synced fast-forward to main eefcec7 (the scrollIntoView fix merged identically). Slices: d8047f8 docs(design) (+1196, HTML artboards), f099061 tokens + restyled panels (+154/-60), 446a117 chat components (+364/-51), 8c16979 shell building blocks + onboarding (+595; shell pieces get their tests in the next slice because `test/shell` renders `App`), 53c966c App layout switch (+343/-157), then docs: README screenshots (`docs/images/reading-room-{desktop,mobile}.png`, from the mocked-API Playwright run, demo content labelled). Each commit checked alone in a temp worktree (test, typecheck, build). Delivery: one stacked PR per slice, first one based on main. First per-commit run caught 446a117 and 8c16979 failing alone (the deep notice test still expected `amber` while the class change landed in the chat slice) → the `amber` → `warn` assertion moved into 446a117 by a local rebase (final tree unchanged); re-run: 125 / 128 / 135 / 137 / 147 / 147 passed, typecheck and build ok at every commit.

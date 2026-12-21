@@ -4,6 +4,13 @@
 > channels, playlists and videos, then chat with all of it — on the web, in Telegram, or from
 > any AI assistant — with answers that cite the exact second they came from.
 
+<p>
+  <img src="docs/images/reading-room-desktop.png" alt="Tubelore web app: workspace rail, a Deep answer in Spanish with citation markers, and the Evidence column with quotes and timestamps" width="720">
+  <img src="docs/images/reading-room-mobile.png" alt="Tubelore on a phone: the same answer with citations as a horizontal row and the composer below" width="195">
+</p>
+
+<sub>Screenshots use demo content (illustrative titles and quotes). Visual spec: <code>design/app-redesign/01-reading-room.html</code>; tokens: <code>design/system.md</code>.</sub>
+
 ## Status
 
 Phase 1 — core RAG is live at https://tubelore.coplea.com (Google sign-in, invite-only), deployed
