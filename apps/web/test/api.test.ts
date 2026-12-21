@@ -4,6 +4,7 @@ import {
   createWorkspace,
   fetchMe,
   fetchSources,
+  fetchVideos,
   fetchWorkspaces,
   removeSource,
   signInWithGoogle,
@@ -40,6 +41,7 @@ describe("api", () => {
       () => fetchMe(),
       () => fetchWorkspaces(),
       () => fetchSources("w1"),
+      () => fetchVideos("w1"),
       () => createWorkspace("x"),
       () => addSource("w1", "@a"),
       () => removeSource("w1", "s1"),
@@ -52,6 +54,30 @@ describe("api", () => {
       stubFetch(json(401, { error: "unauthorized", message: "Sign in required" }));
       await expect(call()).rejects.toBeInstanceOf(UnauthorizedError);
     }
+  });
+
+  it("fetchVideos GETs the videos path and sends only the params that are set", async () => {
+    const page = { videos: [], total: 0, counts: { all: 0, indexed: 0, pending: 0, no_captions: 0, failed: 0 } };
+    const f = vi.fn(async () => json(200, page));
+    vi.stubGlobal("fetch", f);
+    expect(await fetchVideos("w 1")).toEqual(page);
+    expect(lastCall(f)[0]).toBe("/v1/workspaces/w%201/videos");
+    f.mockClear();
+    await fetchVideos("w1", { source: "s1", state: "pending", q: "café 1", limit: 50, offset: 100 });
+    const url = new URL(lastCall(f)[0], "http://x");
+    expect(url.pathname).toBe("/v1/workspaces/w1/videos");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ source: "s1", state: "pending", q: "café 1", limit: "50", offset: "100" });
+    f.mockClear();
+    await fetchVideos("w1", { q: "", state: undefined });
+    expect(lastCall(f)[0]).toBe("/v1/workspaces/w1/videos");
+    f.mockClear();
+    await fetchVideos("w1", { offset: 0 });
+    expect(lastCall(f)[0]).toBe("/v1/workspaces/w1/videos?offset=0");
+  });
+
+  it("fetchVideos reports a failed request with its status", async () => {
+    stubFetch(json(400, { error: "invalid_request", message: "bad state" }));
+    await expect(fetchVideos("w1", { q: "x" })).rejects.toThrow("Could not load videos (HTTP 400)");
   });
 
   it("signInWithGoogle POSTs the social sign-in body and returns the url", async () => {

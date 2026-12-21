@@ -1,5 +1,5 @@
 import { parseSseStream } from "./sse";
-import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, TelegramLink, TelegramStatus, Usage, User, Workspace } from "./types";
+import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, TelegramLink, TelegramStatus, Usage, User, VideoPage, VideoState, Workspace } from "./types";
 
 /** The session is missing or expired; the UI goes back to the sign-in screen. */
 export class UnauthorizedError extends Error {
@@ -105,6 +105,27 @@ export async function createWorkspace(name: string): Promise<Workspace> {
 export async function fetchSources(workspaceId: string, signal?: AbortSignal): Promise<SourceProgress[]> {
   const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/sources`;
   return (await request(path, { signal }, "Could not load sources")).json();
+}
+
+export interface VideoQuery {
+  source?: string;
+  state?: VideoState;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** One page of the workspace's videos; only the filters that are set reach the query string. */
+export async function fetchVideos(workspaceId: string, query: VideoQuery = {}, signal?: AbortSignal): Promise<VideoPage> {
+  const params = new URLSearchParams();
+  if (query.source) params.set("source", query.source);
+  if (query.state) params.set("state", query.state);
+  if (query.q) params.set("q", query.q);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  const qs = params.toString();
+  const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/videos${qs ? `?${qs}` : ""}`;
+  return (await request(path, { signal }, "Could not load videos")).json();
 }
 
 /** 201 (new) and 200 (already present) both resolve with the source. */

@@ -88,10 +88,11 @@ describe("desktop shell", () => {
     expect(chip).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Two")).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "Sources" });
+    expect(within(panel).getByText("Two")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add source" })).toBeInTheDocument();
     fireEvent.click(chip);
-    expect(screen.queryByText("Two")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Sources" })).not.toBeInTheDocument();
   });
 
   it("switches workspace from the rail and resets the thread", async () => {

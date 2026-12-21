@@ -9,9 +9,11 @@ import { EvidencePanel } from "./components/chat/EvidencePanel";
 import { QuotaNotice } from "./components/chat/QuotaNotice";
 import { ConversationHeader } from "./components/shell/ConversationHeader";
 import { MobileSheet } from "./components/shell/MobileSheet";
+import { LibraryView } from "./components/library/LibraryView";
 import { Rail } from "./components/shell/Rail";
 import { TopBar } from "./components/shell/TopBar";
 import { useIsDesktop } from "./components/shell/useMediaQuery";
+import { ViewTabs, type View } from "./components/shell/ViewTabs";
 import {
   addSource,
   createWorkspace,
@@ -92,6 +94,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [view, setView] = useState<View>("chat");
+  /** Source the library is filtered to; null shows every channel. */
+  const [librarySource, setLibrarySource] = useState<string | null>(null);
   const desktop = useIsDesktop();
 
   /** Routes a failed call: an expired session returns to sign-in, anything else is the caller's to show. */
@@ -207,6 +212,13 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     setTurns([]);
     setActiveCitation(null);
     setDeep(false);
+    setLibrarySource(null);
+  }
+
+  /** Opens the library; `undefined` keeps the current channel filter. */
+  function openLibrary(sourceId?: string | null) {
+    if (sourceId !== undefined) setLibrarySource(sourceId);
+    setView("library");
   }
 
   async function create(name: string) {
@@ -232,6 +244,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     if (!window.confirm(`Remove "${source.title || source.youtube_ref}" from this workspace?`)) return;
     try {
       await removeSource(workspaceId, source.id);
+      setLibrarySource((cur) => (cur === source.id ? null : cur));
       setRefresh((n) => n + 1);
     } catch (e) {
       if (!expired(e)) setSourcesError((e as Error).message);
@@ -273,6 +286,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           sourcesError={workspaceId ? sourcesError : null}
           onAddSource={add}
           onRemoveSource={remove}
+          onBrowseLibrary={() => openLibrary()}
         />
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-5 lg:px-10 lg:pt-7">
@@ -331,8 +345,29 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     </section>
   );
 
+  const showLibrary = view === "library";
+  const library = (
+    <LibraryView
+      key={workspaceId}
+      workspaceId={workspaceId}
+      sources={workspaceId ? sources : null}
+      sourcesError={workspaceId ? sourcesError : null}
+      sourceId={librarySource}
+      onSourceChange={setLibrarySource}
+      desktop={desktop}
+      onAsk={() => setView("chat")}
+      onAddSource={add}
+      onRemoveSource={remove}
+      expired={expired}
+    />
+  );
+
   return (
-    <div className="flex h-dvh flex-col bg-paper text-ink lg:grid lg:grid-cols-[264px_minmax(0,1fr)_392px]">
+    <div
+      className={`flex h-dvh flex-col bg-paper text-ink lg:grid ${
+        showLibrary ? "lg:grid-cols-[264px_minmax(0,1fr)]" : "lg:grid-cols-[264px_minmax(0,1fr)_392px]"
+      }`}
+    >
       {desktop ? (
         <Rail
           user={user}
@@ -342,14 +377,19 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           busy={busy}
           onSelect={selectWorkspace}
           onCreate={create}
+          sources={workspaceId ? sources : null}
+          libraryId={showLibrary ? librarySource : null}
+          onOpenLibrary={openLibrary}
+          onAddSource={add}
           onOpenSettings={openSettings}
           onSignOut={logout}
         />
       ) : (
         <TopBar user={user} usage={usage} title={workspace?.name ?? "Tubelore"} onMenu={() => setSheetOpen(true)} />
       )}
-      {conversation}
-      {desktop && <EvidencePanel citations={latestCitations} active={activeCitation} />}
+      {!desktop && <ViewTabs view={view} channels={workspaceId && sources ? sources.length : null} onChange={setView} />}
+      {showLibrary ? library : conversation}
+      {desktop && !showLibrary && <EvidencePanel citations={latestCitations} active={activeCitation} />}
       {!desktop && sheetOpen && (
         <MobileSheet
           workspaces={workspaces ?? []}

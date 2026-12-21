@@ -27,6 +27,7 @@ export function ConversationHeader({
   sourcesError,
   onAddSource,
   onRemoveSource,
+  onBrowseLibrary,
 }: {
   title: string;
   videosIndexed: number;
@@ -34,6 +35,7 @@ export function ConversationHeader({
   sourcesError: string | null;
   onAddSource: (ref: string) => Promise<void>;
   onRemoveSource: (s: SourceProgress) => void;
+  onBrowseLibrary?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -56,6 +58,16 @@ export function ConversationHeader({
           </p>
         )}
       </div>
+      <div className="flex flex-none items-center gap-2">
+      {onBrowseLibrary && sources && (
+        <button
+          type="button"
+          onClick={onBrowseLibrary}
+          className="rounded-full border border-line-strong bg-surface px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-paper-hover"
+        >
+          Browse library
+        </button>
+      )}
       {(sources || sourcesError) && (
         <button
           type="button"
@@ -68,6 +80,7 @@ export function ConversationHeader({
           {chipLabel(sources, sourcesError)}
         </button>
       )}
+      </div>
       {open && (
         <section
           id={panelId}
