@@ -7,6 +7,8 @@ interface Props {
   status: AnswerStatus;
   error?: string;
   steps?: AnswerStep[];
+  /** Server note about this answer (e.g. a reduced Deep answer), shown above the text. */
+  notice?: string;
 }
 
 /** One progress line per Deep-mode tool call. */
@@ -17,13 +19,14 @@ function stepLabel({ tool, input }: AnswerStep): string {
   return tool;
 }
 
-export function AssistantMessage({ text, citations, status, error, steps = [] }: Props) {
+export function AssistantMessage({ text, citations, status, error, steps = [], notice }: Props) {
   const byN = new Map(citations.map((c) => [c.n, c]));
   const parts = splitReferences(text, new Set(byN.keys()));
   const waiting = status === "streaming" && text === "";
 
   return (
     <div className="max-w-prose rounded-lg bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+      {notice && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">{notice}</p>}
       {waiting ? (
         <>
           <p className="text-slate-500">Thinking…</p>

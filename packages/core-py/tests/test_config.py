@@ -118,3 +118,70 @@ def test_llm_max_tokens_rejects_negative(monkeypatch):
 def test_llm_max_tokens_empty_means_default(monkeypatch, value):
     monkeypatch.setenv("LLM_MAX_TOKENS", value)
     assert Settings(_env_file=None).llm_max_tokens == 800
+
+
+ROUTER_VARS = (
+    "PAID_LLM_MODEL",
+    "DEEP_LLM_MODEL",
+    "FREE_LLM_INPUT_TPM",
+    "OWNER_LLM_MONTHLY_USD",
+    "OWNER_LLM_USER_DAILY_PAID_ANSWERS",
+    "PAID_LLM_USD_PER_MTOK_IN",
+    "PAID_LLM_USD_PER_MTOK_OUT",
+)
+
+
+def clear_router_env(monkeypatch):
+    for k in ROUTER_VARS:
+        monkeypatch.delenv(k, raising=False)
+
+
+def test_router_defaults(monkeypatch):
+    clear_router_env(monkeypatch)
+    s = Settings(_env_file=None)
+    assert s.paid_llm_model == ""
+    assert s.free_llm_input_tpm == 7000
+    assert s.owner_llm_monthly_usd == 2
+    assert s.owner_llm_user_daily_paid_answers == 5
+    assert (s.paid_llm_usd_per_mtok_in, s.paid_llm_usd_per_mtok_out) == (0.40, 1.60)
+
+
+def test_router_env_overrides(monkeypatch):
+    clear_router_env(monkeypatch)
+    monkeypatch.setenv("PAID_LLM_MODEL", "openai/gpt-4.1-mini")
+    monkeypatch.setenv("FREE_LLM_INPUT_TPM", "0")
+    monkeypatch.setenv("OWNER_LLM_MONTHLY_USD", "3.5")
+    monkeypatch.setenv("OWNER_LLM_USER_DAILY_PAID_ANSWERS", "0")
+    monkeypatch.setenv("PAID_LLM_USD_PER_MTOK_IN", "1")
+    monkeypatch.setenv("PAID_LLM_USD_PER_MTOK_OUT", "2")
+    s = Settings(_env_file=None)
+    assert s.paid_llm_model == "openai/gpt-4.1-mini"
+    assert s.free_llm_input_tpm == 0
+    assert s.owner_llm_monthly_usd == 3.5
+    assert s.owner_llm_user_daily_paid_answers == 0
+    assert (s.paid_llm_usd_per_mtok_in, s.paid_llm_usd_per_mtok_out) == (1, 2)
+
+
+def test_blank_router_env_reads_as_default(monkeypatch):
+    clear_router_env(monkeypatch)
+    monkeypatch.setenv("OWNER_LLM_MONTHLY_USD", "")
+    monkeypatch.setenv("FREE_LLM_INPUT_TPM", " ")
+    s = Settings(_env_file=None)
+    assert (s.owner_llm_monthly_usd, s.free_llm_input_tpm) == (2, 7000)
+
+
+def test_deep_llm_model_alias_fills_paid_model_when_unset(monkeypatch):
+    clear_router_env(monkeypatch)
+    monkeypatch.setenv("DEEP_LLM_MODEL", "openai/gpt-4o-mini")
+    s = Settings(_env_file=None)
+    assert s.paid_llm_model == "openai/gpt-4o-mini"
+    assert s.paid_model_from_deprecated_env
+
+
+def test_paid_llm_model_wins_over_deep_alias(monkeypatch):
+    clear_router_env(monkeypatch)
+    monkeypatch.setenv("DEEP_LLM_MODEL", "openai/old")
+    monkeypatch.setenv("PAID_LLM_MODEL", "openai/new")
+    s = Settings(_env_file=None)
+    assert s.paid_llm_model == "openai/new"
+    assert not s.paid_model_from_deprecated_env

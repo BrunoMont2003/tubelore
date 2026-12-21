@@ -94,9 +94,8 @@ for a user with `workspace create "Name" --owner you@example.com`.
 
 - Each user gets **20 questions per day** (UTC) on the owner's key (`DAILY_MESSAGE_LIMIT`).
   A deep question (web "Deep" toggle or Telegram `/deep`) uses 3 of them and is refused when
-  fewer than 3 are left. Deep questions without an own key run on `DEEP_LLM_MODEL` (empty =
-  `LLM_MODEL`), and the owner's provider account pays for them (for example `OPENAI_API_KEY`
-  for an OpenAI model).
+  fewer than 3 are left. Without an own key, questions run on the free model first and use the
+  owner's paid model only within a budget (see [LLM routing](#llm-routing-and-the-owner-budget)).
   A user who saves their own key (Groq, OpenAI, Anthropic or Google Gemini, in Settings) has
   **no limit** and their questions use that key. Own keys need `BYOK_ENCRYPTION_KEY`; without it
   the settings form is hidden and quotas still work.
@@ -113,6 +112,24 @@ $COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages
 $COMPOSE run --rm worker tubelore-worker quota set friend@example.com --messages default
 $COMPOSE run --rm worker tubelore-worker quota set you@example.com --videos unlimited   # owner
 ```
+
+## LLM routing and the owner budget
+
+Questions without an own key never go straight to a paid provider. For every model call the
+brain estimates the input tokens and:
+
+1. uses the free model (`LLM_MODEL`, Groq) when the call fits what is left of
+   `FREE_LLM_INPUT_TPM` in the last minute;
+2. otherwise, or when Groq answers 429, uses `PAID_LLM_MODEL` (for example
+   `openai/gpt-4.1-mini` with `OPENAI_API_KEY` in the VM env file), if the owner budget allows:
+   at most `OWNER_LLM_MONTHLY_USD` per UTC month (default US$2) and
+   `OWNER_LLM_USER_DAILY_PAID_ANSWERS` paid answers per user per day (default 5);
+3. without budget, it waits once for Groq (up to 20 s) and deep questions run in a reduced form
+   (2 steps, short excerpts, at most 8 passages) with a note suggesting an own key.
+
+Users with their own key are never routed or counted. Each call logs
+`llm route=free|paid model=… reason=…` in the brain log. The spend is counted in `llm_spend`
+and shown by `tubelore-worker budget`.
 
 ## Telegram bot
 
@@ -173,6 +190,8 @@ $COMPOSE run --rm worker tubelore-worker budget
 When the budget is spent, new videos are not fetched: they stay pending and the Sources panel
 shows how many are waiting for next month's budget. They resume by themselves on the first day
 of the next UTC month. Questions about already indexed videos keep working.
+
+The same command shows the paid-model spend: `llm spend this month $0.42 / $2`.
 
 Run only one worker against the production database. The budget limit is enforced per
 process: a second worker (for example one on a local Mac) shares the monthly `transcript_usage`

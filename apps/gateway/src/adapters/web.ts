@@ -13,6 +13,8 @@ export function serializeEvent(e: AnswerEvent): string {
       return frame("step", { tool: e.tool, input: e.input });
     case "citation":
       return frame("citation", e.citation);
+    case "notice":
+      return frame("notice", { code: e.code, message: e.message });
     case "done":
       return frame("done", { dropped_citations: e.dropped_citations, retrieved: e.retrieved, usage: e.usage });
     case "error":

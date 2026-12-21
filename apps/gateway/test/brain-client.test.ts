@@ -85,6 +85,25 @@ describe("createBrainClient", () => {
     ]);
   });
 
+  it("maps notice events with code and message, unknown codes unchanged", async () => {
+    const message = "Deep answers are shorter right now. Add your own API key in Settings for fuller answers.";
+    const client = createBrainClient({
+      baseUrl: "http://brain",
+      token: "t",
+      fetch: async () =>
+        sseResponse([
+          `event: notice\ndata: ${JSON.stringify({ code: "reduced", message })}\n\n`,
+          'event: notice\ndata: {"code":"future_code","message":"Something new"}\n\n',
+          'event: token\ndata: {"text":"x"}\n\n',
+        ]),
+    });
+    expect(await collect(await client.answer(request))).toEqual([
+      { type: "notice", code: "reduced", message },
+      { type: "notice", code: "future_code", message: "Something new" },
+      { type: "token", text: "x" },
+    ]);
+  });
+
   it("sends mode deep to the brain only when the request has it", async () => {
     const bodies: unknown[] = [];
     const client = createBrainClient({

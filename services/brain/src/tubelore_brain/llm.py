@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import tempfile
@@ -47,7 +48,31 @@ class LLMConfigError(LLMError, ValueError):
 
 
 class RateLimited(LLMError):
-    """The provider answered 429; the call may be retried after a delay."""
+    """The provider answered 429; the call may be retried after a delay.
+
+    `retry_after` is the provider's suggested wait in seconds, `None` when it gave none.
+    """
+
+    def __init__(self, message: str = "", retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+_RETRY_IN = re.compile(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE)
+
+
+def _retry_after(error: Exception) -> float | None:
+    """Seconds the provider asks to wait: `Retry-After` header, else "try again in 1m5.2s"."""
+    headers = getattr(getattr(error, "response", None), "headers", None)
+    try:
+        if headers and headers.get("retry-after") is not None:
+            return float(headers["retry-after"])
+    except (TypeError, ValueError):
+        pass
+    match = _RETRY_IN.search(str(error))
+    if match and (match.group(1) or match.group(2)):
+        return int(match.group(1) or 0) * 60 + float(match.group(2) or 0)
+    return None
 
 
 @dataclass(frozen=True)
@@ -156,7 +181,7 @@ class LiteLLMClient(_Completes):
                 if text or usage:
                     yield LLMDelta(text=text or "", usage=_token_counts(usage) if usage else None)
         except litellm.RateLimitError as e:
-            raise RateLimited(str(e)) from e
+            raise RateLimited(str(e), _retry_after(e)) from e
 
     async def complete_with_tools(
         self,
@@ -185,7 +210,7 @@ class LiteLLMClient(_Completes):
         try:
             response = await litellm.acompletion(**kwargs)
         except litellm.RateLimitError as e:
-            raise RateLimited(str(e)) from e
+            raise RateLimited(str(e), _retry_after(e)) from e
         message = response.choices[0].message
         calls = []
         for tc in getattr(message, "tool_calls", None) or []:
