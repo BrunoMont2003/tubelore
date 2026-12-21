@@ -169,7 +169,13 @@ class LiteLLMClient(_Completes):
         """One non-streaming call with OpenAI-style `tools`. `ClaudeCliClient` has no equivalent."""
         import litellm
 
-        kwargs: dict[str, Any] = {"model": model, "messages": messages, "tools": tools}
+        # LiteLLM waits and retries rate-limit and transient errors itself.
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "num_retries": 2,
+        }
         if self.api_key:
             kwargs["api_key"] = self.api_key
         if self.api_base:

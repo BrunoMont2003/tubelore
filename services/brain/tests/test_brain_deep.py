@@ -146,7 +146,10 @@ async def test_deep_search_and_list_are_scoped_to_workspace(pool, embedder, seed
     )
     events = await post(pool, embedder, llm, deep_body(ws))
     assert [d["tool"] for e, d in events if e == "step"] == ["search", "list_videos", "read_video"]
-    assert [d["input"] for e, d in events if e == "step"][:2] == ["el gato duerme", ""]
+    assert [d["input"] for e, d in events if e == "step"][:2] == [
+        "el gato duerme",
+        "newest",
+    ]
     snapshot = llm.tool_calls[3][1]
     searched, listed, read = (tool_message(snapshot, i) for i in range(3))
     assert "Mio" in searched and "Ajeno" not in searched
@@ -183,6 +186,79 @@ async def test_deep_list_videos_newest_first_and_read_video_from_start_s(
     read = tool_message(llm.tool_calls[2][1], 1)
     assert "uno" not in read and "dos" in read and "tres" in read
     assert "(video: Viejo, 2020-01-02)" in read
+
+
+def listed_ids(text):
+    return [line.split(" | ")[0] for line in text.splitlines()]
+
+
+async def test_deep_list_videos_order_and_line_format(pool, embedder, seed, conn):
+    old = video("Viejo", ["uno"])
+    mid = video("Medio", ["dos"])
+    new = video("Nuevo", ["tres"])
+    undated = video("Sin fecha", ["cuatro"])
+    ws = seed([old, mid, new, undated])
+    for v, day in ((old, "2020-01-02"), (mid, "2022-03-04"), (new, "2024-05-06")):
+        conn.execute(
+            "update videos set published_at = %s, duration_s = 60 where youtube_id = %s",
+            (day, v["youtube_id"]),
+        )
+    llm = FakeToolLLM(
+        [
+            turn(
+                call("list_videos", order="oldest"),
+                call("list_videos", order="newest"),
+                call("list_videos"),
+                call("list_videos", order="sideways"),
+            ),
+            ToolTurn(text="", tool_calls=[], usage=None),
+        ]
+    )
+    events = await post(pool, embedder, llm, deep_body(ws))
+    assert [d["input"] for e, d in events if e == "step"] == [
+        "oldest",
+        "newest",
+        "newest",
+        "newest",
+    ]
+    snapshot = llm.tool_calls[1][1]
+    oldest, newest, default, invalid = (tool_message(snapshot, i) for i in range(4))
+    ids = [v["youtube_id"] for v in (old, mid, new, undated)]
+    assert listed_ids(oldest) == [ids[0], ids[1], ids[2], ids[3]]
+    assert listed_ids(newest) == [ids[2], ids[1], ids[0], ids[3]]
+    assert default == newest == invalid
+    assert oldest.splitlines()[0] == f"{ids[0]} | Viejo | 2020-01-02"
+    assert oldest.splitlines()[3] == f"{ids[3]} | Sin fecha | date unknown"
+
+
+async def test_deep_list_videos_returns_at_most_40(pool, embedder, seed, conn):
+    videos = [video(f"V{i}", ["texto"]) for i in range(45)]
+    ws = seed(videos)
+    for i, v in enumerate(videos):
+        conn.execute(
+            "update videos set published_at = '2020-01-01'::date + %s where youtube_id = %s",
+            (i, v["youtube_id"]),
+        )
+    llm = FakeToolLLM(
+        [
+            turn(call("list_videos", order="oldest")),
+            turn(call("list_videos")),
+            ToolTurn(text="", tool_calls=[], usage=None),
+        ]
+    )
+    await post(pool, embedder, llm, deep_body(ws))
+    oldest, newest = tool_message(llm.tool_calls[2][1], 0), tool_message(llm.tool_calls[2][1], 1)
+    assert listed_ids(oldest) == [v["youtube_id"] for v in videos[:40]]
+    assert listed_ids(newest) == [v["youtube_id"] for v in reversed(videos[5:])]
+
+
+async def test_list_videos_schema_has_order_enum(pool, embedder, seed):
+    from tubelore_brain.agent import TOOLS
+
+    (tool,) = (t for t in TOOLS if t["function"]["name"] == "list_videos")
+    order = tool["function"]["parameters"]["properties"]["order"]
+    assert order["enum"] == ["newest", "oldest"]
+    assert "order newest and order oldest to compare periods" in tool["function"]["description"]
 
 
 async def test_deep_step_limit(pool, embedder, seed):
@@ -371,3 +447,32 @@ async def test_litellm_complete_with_tools_parses_calls_and_usage(monkeypatch):
         "k",
         False,
     )
+    assert seen["num_retries"] == 2
+
+
+@pytest.mark.parametrize("mode", ["standard", "deep"])
+async def test_final_answer_context_has_publication_dates(pool, embedder, seed, conn, mode):
+    old = video("Viejo", [QUOTE])
+    undated = video("Sin fecha", ["otra cosa distinta"])
+    ws = seed([old, undated])
+    conn.execute(
+        "update videos set published_at = '2020-01-02' where youtube_id = %s", (old["youtube_id"],)
+    )
+    parts = ["Es ", f'[[1: "{QUOTE}"]]']
+    if mode == "deep":
+        llm = FakeToolLLM(
+            [
+                turn(call("read_video", youtube_id=old["youtube_id"])),
+                turn(call("read_video", youtube_id=undated["youtube_id"])),
+                ToolTurn(text="", tool_calls=[], usage=USAGE),
+            ],
+            parts=parts,
+        )
+        body = deep_body(ws)
+    else:
+        llm, body = FakeLLM(parts), body_for(ws)
+    await post(pool, embedder, llm, body)
+    ((_, messages),) = llm.calls
+    system = messages[0]["content"]
+    assert "(video: Viejo, 2020-01-02)" in system
+    assert "(video: Sin fecha, date unknown)" in system

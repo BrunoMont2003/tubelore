@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from tubelore_core.embeddings import Embedder
 
 from tubelore_brain.llm import ToolCall
-from tubelore_brain.retrieval import _COLUMNS, _SCOPE, RetrievedChunk, hybrid_search
+from tubelore_brain.retrieval import _COLUMNS, _SCOPE, RetrievedChunk, format_date, hybrid_search
 
 log = logging.getLogger("tubelore_brain")
 
@@ -27,16 +27,16 @@ DEEP_MAX_STEPS = 4
 MAX_CHUNKS = 24
 STEP_MAX_TOKENS = 300
 SEARCH_K = 8
-LIST_LIMIT = 200
+LIST_LIMIT = 40
 READ_LIMIT = 8
 
 DEEP_SYSTEM_PROMPT = """\
 You research a workspace of YouTube videos to answer the user's latest question. Gather evidence \
-with the tools: search(query) finds relevant passages, list_videos() shows which videos exist \
-(newest first), read_video(youtube_id, start_s) reads a video's passages in order. Make \
-several searches for questions that compare videos or periods. Tool results number each passage \
-as [n]. When you have enough evidence, or the videos do not cover the question, reply without \
-calling a tool; your final answer is written in a separate step.
+with the tools: search(query) finds relevant passages, list_videos(order) shows which videos exist \
+(newest or oldest first, at most 40), read_video(youtube_id, start_s) reads a video's passages in \
+order. Make several searches for questions that compare videos or periods. Tool results number \
+each passage as [n]. When you have enough evidence, or the videos do not cover the question, reply \
+without calling a tool; your final answer is written in a separate step.
 """
 
 TOOLS: list[dict[str, Any]] = [
@@ -56,8 +56,15 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_videos",
-            "description": "List the workspace's indexed videos, newest first.",
-            "parameters": {"type": "object", "properties": {}},
+            "description": (
+                "List up to 40 of the workspace's indexed videos with their publication dates, "
+                "newest or oldest first; call it with order newest and order oldest to compare "
+                "periods."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"order": {"type": "string", "enum": ["newest", "oldest"]}},
+            },
         },
     },
     {
@@ -80,13 +87,16 @@ TOOLS: list[dict[str, Any]] = [
 # Same workspace scope as retrieval, keyed on the video row instead of the chunk row.
 _VIDEO_SCOPE = _SCOPE.replace("c.video_id", "v.id")
 
-_LIST_SQL = f"""
-select v.youtube_id, v.title, v.published_at, v.duration_s
+_LIST_SQL = {
+    direction: f"""
+select v.youtube_id, v.title, v.published_at
 from videos v
 where v.state = 'indexed' and {_VIDEO_SCOPE}
-order by v.published_at desc nulls last, v.youtube_id
+order by v.published_at {direction} nulls last, v.youtube_id
 limit {LIST_LIMIT}
 """
+    for direction in ("asc", "desc")
+}
 
 _READ_SQL = f"""
 select {_COLUMNS}
@@ -97,16 +107,17 @@ limit {READ_LIMIT}
 """
 
 
-def _date(published_at) -> str:
-    return published_at.date().isoformat() if published_at else "date unknown"
-
-
 def sum_usage(*usages: dict[str, Any] | None) -> dict[str, Any] | None:
     total: dict[str, Any] = {}
     for usage in usages:
         for key, value in (usage or {}).items():
             total[key] = total.get(key, 0) + value
     return total or None
+
+
+def _list_order(args: dict[str, Any]) -> str:
+    """`oldest` or `newest`; anything else is `newest`."""
+    return "oldest" if args.get("order") == "oldest" else "newest"
 
 
 class DeepGather:
@@ -139,7 +150,7 @@ class DeepGather:
             if chunk.id in numbers:
                 title = chunk.title or chunk.video_youtube_id
                 lines.append(
-                    f"[{numbers[chunk.id]}] (video: {title}, {_date(chunk.published_at)}) "
+                    f"[{numbers[chunk.id]}] (video: {title}, {format_date(chunk.published_at)}) "
                     f"{chunk.text}"
                 )
         return "\n\n".join(lines) or "No new passages found."
@@ -156,12 +167,13 @@ class DeepGather:
                 return self._remember(found)
             if call.name == "list_videos":
                 params = {"workspace_id": self.workspace_id}
+                sql = _LIST_SQL["asc" if _list_order(args) == "oldest" else "desc"]
                 with conn.cursor(row_factory=dict_row) as cur:
-                    rows = cur.execute(_LIST_SQL, params).fetchall()
+                    rows = cur.execute(sql, params).fetchall()
                 return (
                     "\n".join(
                         f"{r['youtube_id']} | {r['title'] or '(untitled)'} | "
-                        f"{_date(r['published_at'])} | {r['duration_s'] or '?'}s"
+                        f"{format_date(r['published_at'])}"
                         for r in rows
                     )
                     or "No indexed videos."
@@ -224,7 +236,11 @@ class DeepGather:
                 )
                 for call in turn.tool_calls:
                     if call.name in KNOWN_TOOLS:
-                        shown = call.arguments.get("query") or call.arguments.get("youtube_id")
+                        shown = (
+                            _list_order(call.arguments)
+                            if call.name == "list_videos"
+                            else call.arguments.get("query") or call.arguments.get("youtube_id")
+                        )
                         yield {"tool": call.name, "input": str(shown or "")}
                     result = await asyncio.to_thread(self._run_tool, call)
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result})

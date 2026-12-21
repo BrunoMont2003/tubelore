@@ -1,3 +1,6 @@
+from dataclasses import replace
+from datetime import UTC, datetime
+
 import pytest
 from conftest import seg
 from test_brain_citations import SEGMENTS, chunk
@@ -135,7 +138,7 @@ async def test_kept_text_whitespace_is_unchanged_without_dropped_markers():
 
 
 def test_system_prompt_rules_for_language_and_unsupported_claims():
-    assert PROMPT_VERSION == "v3"
+    assert PROMPT_VERSION == "v4"
     rules = SYSTEM_PROMPT.lower()
     # language of the question, even when the context is in another language; quotes stay verbatim
     assert "even when the context is in another language" in rules
@@ -150,6 +153,11 @@ def test_system_prompt_rules_for_language_and_unsupported_claims():
     assert "start directly with the answer" in rules
     assert "según el contexto proporcionado" in rules
     assert "never mention 'the context' or 'the chunks'" in rules
+    # v4: chunks carry their video's date, and time questions use it
+    assert (
+        "Each context chunk shows its video's publication date. When the question is about "
+        "time, order or change, use those dates to compare, and say so when a date is unknown."
+    ) in SYSTEM_PROMPT
 
 
 async def test_usage_reported_in_done():
@@ -163,10 +171,19 @@ def test_build_messages_numbers_context_and_keeps_history():
     history = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
     msgs = build_messages([chunk(), c2], history)
     assert msgs[0]["role"] == "system"
-    assert "[1] (video: T)" in msgs[0]["content"] and "[2] (video: T)" in msgs[0]["content"]
+    assert "[1] (video: T, date unknown)" in msgs[0]["content"]
+    assert "[2] (video: T, date unknown)" in msgs[0]["content"]
     assert SEGMENTS[0]["text"] in msgs[0]["content"]
     assert "[[n:" in msgs[0]["content"]
     assert msgs[1:] == history
+
+
+def test_build_messages_shows_publication_date_or_date_unknown():
+    dated = replace(chunk(), published_at=datetime(2021, 3, 4, 15, 30, tzinfo=UTC))
+    undated = replace(chunk(), id="c2", title=None, video_youtube_id="yt2")
+    content = build_messages([dated, undated], [])[0]["content"]
+    assert "[1] (video: T, 2021-03-04)\n" in content
+    assert "[2] (video: yt2, date unknown)\n" in content
 
 
 @pytest.mark.parametrize("n", [1])
