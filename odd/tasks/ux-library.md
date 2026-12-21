@@ -17,13 +17,13 @@ Branch: `feat/ux-library`.
 
 | ID | Specs | Task | Route | Status | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | S1–S6 | Artboard `design/library-ux/` on the Reading room system: rail with channels, Markdown answer, grouped evidence, library view (desktop + mobile) | inline | done | |
+| T1 | S1–S6 | Artboard `design/library-ux/` on the Reading room system: rail with channels, Markdown answer, grouped evidence, library view (desktop + mobile) | inline | done | efdabf9 |
 | T2 | S6, S7 | User reviews the artboard | user | done | |
-| T3 | S4, S7 | Brain: `channel` and `published_at` on citation events (answer + Deep) | writer brain | done | uncommitted |
-| T4 | S4, S5, S7 | Gateway: `GET /v1/workspaces/:id/videos` + citation type fields | writer gateway | done | uncommitted |
-| T5 | S3, S4, S7 | Web chat: Markdown answers with markers, evidence grouped by video (panel + mobile row) | writer web-chat | done | uncommitted |
-| T6 | S2, S5, S7 | Web library: Channels in rail, Library view (cards, search, state chips, table, load more), mobile tabs | writer web-library | done | uncommitted |
-| T7 | S1–S7 | Browser check, docs, chained PRs | inline | browser check done; commits wait for the user | |
+| T3 | S4, S7 | Brain: `channel` and `published_at` on citation events (answer + Deep) | writer brain | done | 840ccc7 |
+| T4 | S4, S5, S7 | Gateway: `GET /v1/workspaces/:id/videos` + citation type fields | writer gateway | done | 1a654d6 |
+| T5 | S3, S4, S7 | Web chat: Markdown answers with markers, evidence grouped by video (panel + mobile row) | writer web-chat | done | 9649573 |
+| T6 | S2, S5, S7 | Web library: Channels in rail, Library view (cards, search, state chips, table, load more), mobile tabs | writer web-library | done | be5df92 |
+| T7 | S1–S7 | Browser check, docs, chained PRs | inline | in progress | see L13 |
 
 ## Log
 
@@ -43,3 +43,4 @@ Branch: `feat/ux-library`.
 - **L10 (2026-12-21):** Web library writer mxxreul5-8-35m1 (T6) done: `fetchVideos` in api.ts (existing `request` helper, set params only), `ChannelsSection` in the rail (avatar, indexed/total, bar, status; click opens Library filtered), "Browse library" in the header, `LibraryView` (channel cards, add card, debounced search, state chips with counts, table, Load 50 more, loading/empty/error) as app state keyed by workspace, mobile `ViewTabs` + stacked list; SourcesPanel exports its helpers. RED 15 failed / 8 passed → GREEN web 202 passed (19 files) incl. the chat writer's work, typecheck and build ok. Changed assertions accepted (rail now repeats source names): `App.test.tsx` `@new` and `shell.test.tsx` `Two` scoped to `region "Sources"`. Deviations accepted: error text "Could not load videos (HTTP n)" like `fetchSources`; rail add form label "New channel, playlist or video"; mobile shows channel chips (no cards), Remove stays in the sheet; "Waiting" before the first sync; `limit` omitted (gateway default 50). Not verified against a live gateway.
 - **L11 (2026-12-21):** Parent re-run: web 202 passed (19 files), typecheck/build ok, 0 innerHTML, 0 legacy color classes; gateway 427 passed with DB (`tubelore_test_gateway`), typecheck/build ok; ruff format/check clean; Python 764 passed but 18 errors in `services/worker/tests/test_worker_ratelimit.py` (worker untouched; the file alone: 30 passed) → full rerun with error details pending. Browser check (Chrome 159, mocked API incl. `/videos`, script outside repo): chat with Markdown bullets/bold/italic and markers inside, Evidence `6 quotes from 2 videos` grouped with channel · month · count, marker 3 hover highlights its row; Library with channel cards, add card, chips with counts, table incl. "Unknown date" and "—" length, search sends `?q=`; mobile tabs and stacked list; 0 console errors, no horizontal overflow at 390 px. Minor left: mobile status pill stretches to its column width.
 - **L12 (2026-12-21):** Python full rerun with error details: 782 passed, 2 deselected, 0 errors (82 s vs 173 s in the first run). The 18 `test_worker_ratelimit.py` errors did not reproduce and the first run kept only its tail, so the cause is unknown; consistent with the known shared-`tubelore_test` flakiness (phase 1 L38), not proven. Handoff reported implemented. Not committed ("This handoff itself commits nothing.").
+- **L13 (2026-12-21, user: "si obvio" to commits + chained PRs):** Slices on `feat/ux-library` (based on main 55a9346): efdabf9 docs(design), 840ccc7 brain, 1a654d6 gateway, 9649573 web chat, be5df92 web library, then this docs(odd) commit. Each commit checked alone in a temp worktree: web 147 / 147 / 147 / 187 / 202 passed, gateway 398 / 398 / 427 / 427 / 427 (with DB), typecheck and build ok at every commit; brain at 840ccc7 414 passed vs 409 at efdabf9 (first per-commit run skipped brain: the temp worktree lacked `uv sync`, rerun with it). Delivery: one stacked PR per slice, first based on main.
