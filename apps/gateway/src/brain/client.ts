@@ -51,6 +51,8 @@ function toAnswerEvent(event: string, raw: string): AnswerEvent | null {
       return { type: "step", tool: String(payload.tool ?? ""), input: String(payload.input ?? "") };
     case "citation":
       return { type: "citation", citation: payload as Citation };
+    case "notice":
+      return { type: "notice", code: String(payload.code ?? ""), message: String(payload.message ?? "") };
     case "done":
       return {
         type: "done",

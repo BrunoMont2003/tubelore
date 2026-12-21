@@ -189,6 +189,23 @@ describe("step events on POST /v1/workspaces/:id/messages", () => {
   });
 });
 
+describe("notice events on POST /v1/workspaces/:id/messages", () => {
+  it("forwards notice events to the web SSE stream before the first token, unknown codes unchanged", async () => {
+    const sse =
+      'event: notice\ndata: {"code":"reduced","message":"Deep answers are shorter right now. Add your own API key in Settings for fuller answers."}\n\n' +
+      'event: notice\ndata: {"code":"future_code","message":"Something new"}\n\n' +
+      'event: token\ndata: {"text":"Hi"}\n\n';
+    const brain = createBrainClient({
+      baseUrl: "http://brain:9000",
+      token: "t",
+      fetch: async () => new Response(enc.encode(sse), { status: 200, headers: { "content-type": "text/event-stream" } }),
+    });
+    const app = createApp({ ...quotaDeps(), auth: signedIn, repo, brain, trustedOrigin: TRUSTED, corsOrigin: "*" });
+    const res = await post(app, WS, { messages: [{ role: "user", content: "what?" }] });
+    expect(await res.text()).toBe(sse);
+  });
+});
+
 describe("POST /v1/workspaces/:id/messages proxy", () => {
   const brainSse =
     'event: token\ndata: {"text":"Hi "}\n\n' +

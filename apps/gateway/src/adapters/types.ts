@@ -13,6 +13,7 @@ export type AnswerEvent =
   | { type: "token"; text: string }
   | { type: "step"; tool: string; input: string }
   | { type: "citation"; citation: Citation }
+  | { type: "notice"; code: string; message: string }
   | { type: "done"; dropped_citations: number; retrieved: number; usage: Usage }
   | { type: "error"; message: string };
 
