@@ -13,7 +13,7 @@ from typing import Any
 
 from tubelore_brain.citations import verify
 from tubelore_brain.llm import LiteLLMClient, LLMClient, LLMDelta
-from tubelore_brain.retrieval import RetrievedChunk
+from tubelore_brain.retrieval import RetrievedChunk, format_date
 
 __all__ = [
     "LLMClient",
@@ -31,7 +31,7 @@ __all__ = [
 MAX_MARKER_LEN = 600
 
 # Recorded in eval reports; bump on every SYSTEM_PROMPT change so numbers stay comparable.
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
 NO_ANSWER_TEXT_ES = "No encontré información sobre esto en este workspace."
@@ -71,6 +71,8 @@ in the chunk's original language, exactly as written there.
 - Start directly with the answer. Never open with phrases about the context such as \
 'According to the context provided' or 'Según el contexto proporcionado', and never mention \
 'the context' or 'the chunks': talk about what the videos say.
+- Each context chunk shows its video's publication date. When the question is about time, \
+order or change, use those dates to compare, and say so when a date is unknown.
 - If the context does not contain the answer, say so clearly instead of guessing.
 
 Context:
@@ -87,7 +89,7 @@ def build_messages(
     chunks: list[RetrievedChunk], history: list[dict[str, str]]
 ) -> list[dict[str, str]]:
     context = "\n\n".join(
-        f"[{i}] (video: {c.title or c.video_youtube_id})\n{c.text}"
+        f"[{i}] (video: {c.title or c.video_youtube_id}, {format_date(c.published_at)})\n{c.text}"
         for i, c in enumerate(chunks, start=1)
     )
     return [{"role": "system", "content": SYSTEM_PROMPT.format(context=context)}, *history]

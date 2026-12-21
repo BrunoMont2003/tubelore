@@ -60,6 +60,11 @@ class RetrievedChunk:
     score: float = 0.0
 
 
+def format_date(published_at: datetime | None) -> str:
+    """`YYYY-MM-DD` of a video's publication time, or `date unknown`; shown next to every chunk."""
+    return published_at.date().isoformat() if published_at else "date unknown"
+
+
 def rrf_scores(rank_lists: list[list[str]], k: int = RRF_K) -> dict[str, float]:
     """Reciprocal Rank Fusion: score(id) = sum over lists of 1 / (k + rank), rank 1-based."""
     scores: dict[str, float] = {}
