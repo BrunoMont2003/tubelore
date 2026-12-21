@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { App } from "../src/App";
 import * as nav from "../src/lib/navigate";
 
@@ -227,5 +228,26 @@ describe("workspaces and sources", () => {
     fireEvent.click(await screen.findByText("Sources"));
     fireEvent.click(await screen.findByRole("button", { name: "Remove Chan" }));
     expect(calls.some((c) => c.route.startsWith("DELETE"))).toBe(false);
+  });
+});
+
+describe("browser scroll API", () => {
+  it("renders the chat when scrollIntoView returns a promise (Chrome 159+)", async () => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as typeof original;
+    try {
+      routes["GET /v1/me"] = () => json(200, ME);
+      routes["GET /v1/workspaces"] = () => json(200, [{ id: "w1", name: "Main", videos_indexed: 3 }]);
+      routes["GET /v1/workspaces/w1/sources"] = () => json(200, [source()]);
+      render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      );
+      expect(await screen.findByText("Ann")).toBeInTheDocument();
+      expect(screen.getByLabelText("Question")).toBeInTheDocument();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });
