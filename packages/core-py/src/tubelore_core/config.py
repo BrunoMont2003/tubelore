@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     database_url_test: str = "postgresql://tubelore:tubelore@localhost:54329/tubelore_test"
     # LiteLLM id (`groq/...`, `openrouter/...`, `gemini/...`) or a CLI harness (`cli:claude`).
     llm_model: str = DEFAULT_LLM_MODEL
+    # Model for deep-mode questions without an own key (tool loop and final answer); same id
+    # format as `llm_model`. Empty = use `llm_model`. A `cli:` model makes deep fall back to
+    # standard (no tool calling).
+    deep_llm_model: str = ""
     # Optional generic key/base passed to LiteLLM; provider-specific variables
     # (GROQ_API_KEY, OPENROUTER_API_KEY, ...) are picked up by LiteLLM itself.
     llm_api_key: SecretStr = SecretStr("")

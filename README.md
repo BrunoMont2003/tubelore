@@ -27,6 +27,7 @@ LLM provider key:
 | `DATABASE_URL` | `postgresql://tubelore:tubelore@localhost:54329/tubelore` | |
 | `DATABASE_URL_TEST` | `postgresql://tubelore:tubelore@localhost:54329/tubelore_test` | integration tests skip when unreachable |
 | `LLM_MODEL` | `groq/qwen/qwen3.8-27b` | provider-agnostic, see below |
+| `DEEP_LLM_MODEL` | empty (= `LLM_MODEL`) | model for deep questions without an own key (tool loop and final answer), same ids as `LLM_MODEL`; e.g. `openai/gpt-4o-mini` with `OPENAI_API_KEY`, because Groq's free tier caps input at 7,000 tokens/minute and deep sends several calls. `cli:*` makes deep fall back to standard |
 | `LLM_API_KEY` | — | optional generic key passed to LiteLLM; leave unset to use the provider's own variable |
 | `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
 | `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |

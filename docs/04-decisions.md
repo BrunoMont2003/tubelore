@@ -188,6 +188,11 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   ~150-line loop over LiteLLM tool calling with `search`, `list_videos` and `read_video`, at
   most 4 steps, then reuses the standard generation and citation verification over the chunks
   the tools gathered. Supersedes the LangGraph part of ADR-014.
+- **Amended 2026-12-21:** deep runs on a separate model, `DEEP_LLM_MODEL` (empty =
+  `LLM_MODEL`), for requests without an own key; own keys keep the user's model. Reason: Groq's
+  free tier caps input at 7,000 tokens per minute (ITPM), and each deep step re-sends the
+  growing conversation, so the tool loop and the final answer hit 429s there. Standard mode is
+  unchanged.
 - **Why:** predictable cost (the user chooses when to spend more), no new dependency, and the
   loop can be explained line by line. Reusing verification keeps citations as strict as in
   standard mode.
