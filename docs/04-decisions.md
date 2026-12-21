@@ -192,7 +192,7 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   `LLM_MODEL`), for requests without an own key; own keys keep the user's model. Reason: Groq's
   free tier caps input at 7,000 tokens per minute (ITPM), and each deep step re-sends the
   growing conversation, so the tool loop and the final answer hit 429s there. Standard mode is
-  unchanged.
+  unchanged. **Superseded the same day by ADR-020** (per-call routing within an owner budget).
 - **Why:** predictable cost (the user chooses when to spend more), no new dependency, and the
   loop can be explained line by line. Reusing verification keeps citations as strict as in
   standard mode.
@@ -202,3 +202,26 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
 - **Rejected:** an automatic router (one more LLM call on every question and wrong guesses);
   always-deep (3–5x the tokens; breaks the free tier at 10 users); LangGraph (abstraction and
   a dependency for one bounded loop).
+
+## ADR-020: Route each LLM call free-first, paid within an owner budget
+
+- **Context:** with ADR-019's amendment every deep question without an own key ran on the
+  owner's OpenAI key. The owner wants the app to scale without paying for everything, and the
+  choice of provider kept out of the answer code.
+- **Decision:** a router in the brain (`router.py`, same interface as an LLM client) decides
+  per call. It estimates the input tokens; the free model (Groq) takes the call when it fits
+  what is left of `FREE_LLM_INPUT_TPM` in the last minute, otherwise (or on a 429) the paid
+  model (`PAID_LLM_MODEL`) does, within `OWNER_LLM_MONTHLY_USD` per month (default US$2) and
+  `OWNER_LLM_USER_DAILY_PAID_ANSWERS` per user per day (default 5). The budget is reserved in
+  Postgres in one statement before each paid call and corrected with the real cost after it.
+  Without budget, deep runs reduced on the free model and tells the user to add an own key.
+  Own keys bypass the router. Supersedes ADR-019's amendment.
+- **Why:** the free tier answers most standard questions; paying only for the overflow keeps the
+  owner's cost bounded (US$2 ≈ 280 deep questions) while one user cannot spend it alone. The
+  decision uses a token estimate, not an extra LLM call, so it adds no latency or cost
+  (ADR-019 rejected a router that classified questions with a model).
+- **Consequence:** the in-process token window assumes one brain process; a second replica would
+  need a shared counter. Spend can end slightly above the limit after reconciliation. A reduced
+  deep answer is shorter and may miss passages.
+- **Rejected:** deep always on OpenAI (the owner pays for every deep question); deep only with
+  own keys (no deep for most users); Groq's paid tier (cost grows with usage, no cap).

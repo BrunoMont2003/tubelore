@@ -27,7 +27,10 @@ LLM provider key:
 | `DATABASE_URL` | `postgresql://tubelore:tubelore@localhost:54329/tubelore` | |
 | `DATABASE_URL_TEST` | `postgresql://tubelore:tubelore@localhost:54329/tubelore_test` | integration tests skip when unreachable |
 | `LLM_MODEL` | `groq/qwen/qwen3.8-27b` | provider-agnostic, see below |
-| `DEEP_LLM_MODEL` | empty (= `LLM_MODEL`) | model for deep questions without an own key (tool loop and final answer), same ids as `LLM_MODEL`; e.g. `openai/gpt-4o-mini` with `OPENAI_API_KEY`, because Groq's free tier caps input at 7,000 tokens/minute and deep sends several calls. `cli:*` makes deep fall back to standard |
+| `PAID_LLM_MODEL` | empty (no paid route) | paid model the router uses when a call does not fit the free model (`LLM_MODEL`), e.g. `openai/gpt-4.1-mini` with `OPENAI_API_KEY`. `DEEP_LLM_MODEL` is still read as a deprecated alias when this is unset. See [LLM routing](docs/06-deploy.md#llm-routing-and-the-owner-budget) |
+| `FREE_LLM_INPUT_TPM` | `7000` | input tokens per minute the free model accepts (Groq's free tier); a call that would exceed it goes to the paid model. `0` = no limit |
+| `OWNER_LLM_MONTHLY_USD`, `OWNER_LLM_USER_DAILY_PAID_ANSWERS` | `2`, `5` | owner budget for the paid model per UTC month (`0` disables it) and paid answers per user per UTC day (`0` = no per-user cap) |
+| `PAID_LLM_USD_PER_MTOK_IN`, `PAID_LLM_USD_PER_MTOK_OUT` | `0.40`, `1.60` | price per million tokens, used only when LiteLLM does not know the paid model's price |
 | `LLM_API_KEY` | — | optional generic key passed to LiteLLM; leave unset to use the provider's own variable |
 | `LLM_API_BASE` | — | optional base URL (self-hosted / proxy endpoints) |
 | `LLM_CLI_TIMEOUT_S` | `300` | timeout for `cli:*` providers |
