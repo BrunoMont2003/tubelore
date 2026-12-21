@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { splitReferences } from "../lib/format";
+import { parseMarkdown, type Block, type Inline } from "../lib/markdown";
 import type { AnswerStatus, AnswerStep, Citation } from "../lib/types";
 import { CitationRow } from "./chat/CitationRow";
 
@@ -43,6 +45,51 @@ function traceItem({ tool, input }: AnswerStep) {
 const MARKER =
   "mx-px inline-grid h-5 min-w-[22px] place-items-center rounded-md border px-1.5 align-[2px] font-sans text-xs font-semibold leading-none no-underline";
 
+type RenderText = (text: string, key: string) => ReactNode;
+
+function renderInline(nodes: Inline[], key: string, renderText: RenderText): ReactNode {
+  return nodes.map((n, i) => {
+    const k = `${key}.${i}`;
+    if (n.kind === "text") return renderText(n.text, k);
+    if (n.kind === "bold") return <strong key={k}>{renderInline(n.children, k, renderText)}</strong>;
+    if (n.kind === "italic") return <em key={k}>{renderInline(n.children, k, renderText)}</em>;
+    return (
+      <code key={k} className="rounded bg-paper-2 px-1.5 py-px font-mono text-[0.8em] text-ink-2">
+        {renderText(n.text, k)}
+      </code>
+    );
+  });
+}
+
+function renderBlock(b: Block, i: number, renderText: RenderText): ReactNode {
+  const key = `b${i}`;
+  if (b.kind === "paragraph") {
+    return (
+      <p key={key} className="whitespace-pre-line">
+        {renderInline(b.children, key, renderText)}
+      </p>
+    );
+  }
+  if (b.kind === "heading") {
+    return (
+      <p key={key} className="whitespace-pre-line font-bold">
+        {renderInline(b.children, key, renderText)}
+      </p>
+    );
+  }
+  const items = b.items.map((item, j) => <li key={j}>{renderInline(item, `${key}.${j}`, renderText)}</li>);
+  const cls = "grid gap-1.5 pl-6 marker:font-semibold marker:text-accent";
+  return b.ordered ? (
+    <ol key={key} start={b.start} className={`list-decimal ${cls}`}>
+      {items}
+    </ol>
+  ) : (
+    <ul key={key} className={`list-disc ${cls}`}>
+      {items}
+    </ul>
+  );
+}
+
 export function AssistantMessage({
   text,
   citations,
@@ -55,7 +102,33 @@ export function AssistantMessage({
   inlineCitations = true,
 }: Props) {
   const byN = new Map(citations.map((c) => [c.n, c]));
-  const parts = splitReferences(text, new Set(byN.keys()));
+  const known = new Set(byN.keys());
+  const renderText = (t: string, key: string): ReactNode =>
+    splitReferences(t, known).map((p, i) =>
+      p.kind === "text" ? (
+        <span key={`${key}.${i}`}>{p.text}</span>
+      ) : (
+        <sup key={`${key}.${i}`} className="static text-xs">
+          <a
+            href={byN.get(p.n)!.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Reference ${p.n}`}
+            onMouseEnter={() => onCitationActive?.(p.n)}
+            onMouseLeave={() => onCitationActive?.(null)}
+            onFocus={() => onCitationActive?.(p.n)}
+            onBlur={() => onCitationActive?.(null)}
+            className={`${MARKER} ${
+              activeCitation === p.n
+                ? "border-accent bg-accent text-accent-ink"
+                : "border-accent-line bg-accent-soft text-accent hover:border-accent hover:bg-accent hover:text-accent-ink"
+            }`}
+          >
+            {p.n}
+          </a>
+        </sup>
+      ),
+    );
   const waiting = status === "streaming" && text === "";
   const searches = steps.filter((s) => s.tool === "search").length;
 
@@ -98,33 +171,9 @@ export function AssistantMessage({
               </ol>
             </details>
           )}
-          <p className="whitespace-pre-wrap font-serif text-[16.5px] leading-[1.7] text-ink lg:text-[17.5px]">
-            {parts.map((p, i) =>
-              p.kind === "text" ? (
-                <span key={i}>{p.text}</span>
-              ) : (
-                <sup key={i} className="static text-xs">
-                  <a
-                    href={byN.get(p.n)!.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Reference ${p.n}`}
-                    onMouseEnter={() => onCitationActive?.(p.n)}
-                    onMouseLeave={() => onCitationActive?.(null)}
-                    onFocus={() => onCitationActive?.(p.n)}
-                    onBlur={() => onCitationActive?.(null)}
-                    className={`${MARKER} ${
-                      activeCitation === p.n
-                        ? "border-accent bg-accent text-accent-ink"
-                        : "border-accent-line bg-accent-soft text-accent hover:border-accent hover:bg-accent hover:text-accent-ink"
-                    }`}
-                  >
-                    {p.n}
-                  </a>
-                </sup>
-              ),
-            )}
-          </p>
+          <div className="grid gap-3.5 font-serif text-[16.5px] leading-[1.7] text-ink lg:text-[17.5px]">
+            {parseMarkdown(text).map((b, i) => renderBlock(b, i, renderText))}
+          </div>
         </>
       )}
       {status === "error" && (

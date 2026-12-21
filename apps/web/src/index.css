@@ -23,6 +23,11 @@
   --color-busy: #b7791f;
   --color-danger: #a1261b;
   --color-danger-soft: #fbe9e6;
+  /* Channel avatar backgrounds, picked by source order; white initials pass AA on all four. */
+  --color-channel-1: #7c4a2d;
+  --color-channel-2: #2f5d6b;
+  --color-channel-3: #5b4a7c;
+  --color-channel-4: #4f5d2f;
 
   --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

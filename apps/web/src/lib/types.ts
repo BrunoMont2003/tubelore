@@ -63,6 +63,32 @@ export interface Citation {
   quote: string;
   start_s: number;
   url: string;
+  /** Title of the workspace source (channel) the video belongs to; null when unknown or from an older server. */
+  channel?: string | null;
+  /** ISO date the video was published; null when the provider did not report it. */
+  published_at?: string | null;
+}
+
+/** Library filter states: `pending` covers every state before indexing finishes. */
+export type VideoState = "indexed" | "pending" | "no_captions" | "failed";
+
+export interface LibraryVideo {
+  id: string;
+  youtube_id: string;
+  title: string | null;
+  published_at: string | null;
+  duration_s: number | null;
+  state: VideoState;
+  source_ids: string[];
+  url: string;
+}
+
+export interface VideoPage {
+  videos: LibraryVideo[];
+  /** Videos matching every filter, for paging. */
+  total: number;
+  /** Per-state counts for the current source and search, ignoring the state filter. */
+  counts: { all: number } & Record<VideoState, number>;
 }
 
 export interface AnswerStep {

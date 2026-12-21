@@ -1,8 +1,11 @@
+import { groupByVideo } from "../../lib/format";
 import type { Citation } from "../../lib/types";
-import { CitationCard } from "./CitationCard";
+import { VideoEvidenceCard } from "./CitationCard";
 
-/** Desktop column with the quotes behind the latest answer. */
+/** Desktop column with the quotes behind the latest answer, grouped by video. */
 export function EvidencePanel({ citations, active }: { citations: Citation[]; active: number | null }) {
+  const groups = groupByVideo(citations);
+  const quotes = citations.length;
   return (
     <aside aria-labelledby="evidence-title" className="flex min-h-0 flex-col border-l border-line bg-surface">
       <div className="border-b border-line px-5.5 pb-3 pt-5">
@@ -10,17 +13,17 @@ export function EvidencePanel({ citations, active }: { citations: Citation[]; ac
           Evidence
         </h2>
         <p className="mt-1 text-[13px] text-muted">
-          {citations.length > 0
-            ? `${citations.length} ${citations.length === 1 ? "quote" : "quotes"} from your videos`
+          {quotes > 0
+            ? `${quotes} ${quotes === 1 ? "quote" : "quotes"} from ${groups.length} ${groups.length === 1 ? "video" : "videos"}`
             : "Citations from the latest answer appear here."}
         </p>
       </div>
-      {citations.length > 0 && (
-        <ol className="grid gap-2.5 overflow-y-auto p-3.5">
-          {citations.map((c) => (
-            <CitationCard key={c.n} citation={c} active={active === c.n} />
+      {quotes > 0 && (
+        <div className="grid content-start gap-2.5 overflow-y-auto p-3">
+          {groups.map((g) => (
+            <VideoEvidenceCard key={g.videoId} group={g} active={active} />
           ))}
-        </ol>
+        </div>
       )}
     </aside>
   );
