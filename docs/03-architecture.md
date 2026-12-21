@@ -128,6 +128,10 @@ tool call fall back to the standard pipeline, and so does a loop that gathers no
 call, empty results, step limit): the standard retrieval on the last question answers, with
 the loop's token usage still counted.
 
+Without an own key, every model call goes through the router (ADR-020): free model when the
+call fits Groq's tokens-per-minute window, paid model on overflow or 429 within the owner's
+monthly and per-user budget, reduced deep mode (with a `notice` event) when there is none.
+
 ## Telegram adapter
 
 `POST /v1/telegram/webhook` sits before the session guard (Telegram has no cookie) and is
