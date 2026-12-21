@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "chosen": "01-channels-and-library.html",
+  "handoffs": {
+    "01-channels-and-library.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-12-21T18:25:06.240Z",
+      "startedAt": "2026-12-21T18:25:39.604Z",
+      "implementedAt": "2026-12-21T21:11:30.721Z",
+      "feature": "odd/tasks/ux-library.md",
+      "note": "Web 202, gateway 427 (DB), Python 782 green. Browser-checked with a mocked API (Chrome 159): Markdown answers, grouped evidence, channels rail, Library, mobile tabs. Live preview needs a gateway on :8080.",
+      "previewUrl": "http://127.0.0.1:5173/"
+    }
+  }
+}
