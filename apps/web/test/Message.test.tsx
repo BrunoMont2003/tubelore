@@ -68,10 +68,10 @@ describe("AssistantMessage steps", () => {
 });
 
 describe("AssistantMessage notice", () => {
-  it("shows the notice as an amber note above the text", () => {
+  it("shows the notice as a warning note above the text", () => {
     render(<AssistantMessage text="Answer" citations={[]} status="done" notice="Shorter now" />);
     const note = screen.getByText("Shorter now");
-    expect(note.className).toContain("amber");
+    expect(note.className).toContain("warn");
     expect(note.compareDocumentPosition(screen.getByText("Answer")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -82,6 +82,6 @@ describe("AssistantMessage notice", () => {
 
   it("renders no note without a notice", () => {
     render(<AssistantMessage text="Answer" citations={[]} status="done" />);
-    expect(document.querySelector('[class*="amber"]')).toBeNull();
+    expect(document.querySelector('[class*="warn"]')).toBeNull();
   });
 });
