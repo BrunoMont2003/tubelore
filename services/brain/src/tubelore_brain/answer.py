@@ -31,7 +31,7 @@ __all__ = [
 MAX_MARKER_LEN = 600
 
 # Recorded in eval reports; bump on every SYSTEM_PROMPT change so numbers stay comparable.
-PROMPT_VERSION = "v4"
+PROMPT_VERSION = "v5"
 
 NO_ANSWER_TEXT = "I found no information about this in this workspace."
 NO_ANSWER_TEXT_ES = "No encontré información sobre esto en este workspace."
@@ -63,7 +63,9 @@ of the question, answer that part and say what the videos do not cover.
 - Cite every claim with a marker right after it: [[n: "exact quote"]], where n is the number \
 of the context chunk and the quote is one contiguous passage of 5 to 15 words copied verbatim \
 from that chunk's text. Never join separate passages with "..." and never rephrase a quote; \
-to support a claim with two passages, write two markers. Never write timestamps or URLs.
+to support a claim with two passages, write two markers. Write one marker per quote, each \
+with its own double brackets, for example [[2: "first quote"]] [[3: "second quote"]]; never \
+put two quotes in one marker. Never write timestamps or URLs.
 - Write the whole answer in the language of the user's latest question, even when the context \
 is in another language: translate what the videos say instead of copying words or phrases \
 from them, and keep names of people, places, brands and titles as they are. The quote stays \
@@ -83,6 +85,10 @@ Context:
 _CLOSING = frozenset(".,;:!?)]}»”’…")
 
 _MARKER = re.compile(r"\[\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]\]", re.DOTALL)
+# Grouped form some models write: [[n: "q"], [m: "r"]] or [[n: "q"]; [m: "r"]].
+_ITEM = r"\[\s*(\d+)\s*:\s*[\"“”«](.*?)[\"“”»]\s*\]"
+_ITEM_RE = re.compile(_ITEM, re.DOTALL)
+_GROUP = re.compile(rf"\[\s*{_ITEM}(?:\s*[,;]\s*{_ITEM})+\s*\]", re.DOTALL)
 
 
 def build_messages(
@@ -103,6 +109,8 @@ class Marker:
 
 class MarkerParser:
     """Splits a token stream into plain text and `[[n: "quote"]]` markers.
+
+    A grouped marker `[[n: "q"], [m: "r"]]` (or `;`-separated) yields one marker per quote.
 
     Unterminated or over-length marker text is returned as `Marker(None, raw)`, never as text;
     after an over-length discard the rest of the marker, up to its `]]`, is swallowed.
@@ -146,6 +154,9 @@ class MarkerParser:
                     self._buf = data
                 break
             raw, data = data[: end + 2], data[end + 2 :]
+            if _GROUP.fullmatch(raw):
+                out.extend(Marker(int(n), q) for n, q in _ITEM_RE.findall(raw[1:-1]))
+                continue
             m = _MARKER.fullmatch(raw)
             out.append(Marker(int(m.group(1)), m.group(2)) if m else Marker(None, raw))
         return [p for p in out if p != ""]

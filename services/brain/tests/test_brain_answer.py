@@ -138,7 +138,7 @@ async def test_kept_text_whitespace_is_unchanged_without_dropped_markers():
 
 
 def test_system_prompt_rules_for_language_and_unsupported_claims():
-    assert PROMPT_VERSION == "v4"
+    assert PROMPT_VERSION == "v5"
     rules = SYSTEM_PROMPT.lower()
     # language of the question, even when the context is in another language; quotes stay verbatim
     assert "even when the context is in another language" in rules
@@ -157,6 +157,11 @@ def test_system_prompt_rules_for_language_and_unsupported_claims():
     assert (
         "Each context chunk shows its video's publication date. When the question is about "
         "time, order or change, use those dates to compare, and say so when a date is unknown."
+    ) in SYSTEM_PROMPT
+    # v5: one marker per quote, never two quotes in one marker
+    assert (
+        "Write one marker per quote, each with its own double brackets, for example "
+        '[[2: "first quote"]] [[3: "second quote"]]; never put two quotes in one marker.'
     ) in SYSTEM_PROMPT
 
 
@@ -271,3 +276,59 @@ async def test_answer_cut_at_cap_mid_marker_never_leaks_raw_marker(tail):
     # the space before the cut marker goes with it
     assert text_of(events) == "Answer"
     assert events[-1] == ("done", {"dropped_citations": 1, "retrieved": 1, "usage": None})
+
+
+GROUP_Q1 = "porque es la estrategia más sencilla"
+GROUP_Q2 = "gracias por ver el vídeo"
+GROUPED = [
+    f'[[1: "{GROUP_Q1}"], [2: "{GROUP_Q2}"]]',
+    f'[[1: "{GROUP_Q1}"]; [2: "{GROUP_Q2}"]]',
+    f'[[ 1 : "{GROUP_Q1}" ] ,  [ 2 : "{GROUP_Q2}" ]]',
+]
+
+
+def grouped_chunks():
+    return [chunk(), chunk([seg(0.0, f"hola {GROUP_Q2} fin")], "zzz")]
+
+
+@pytest.mark.parametrize("group", GROUPED)
+@pytest.mark.parametrize("size", [None, 1, 3, 7])
+async def test_grouped_marker_yields_two_verified_citations(group, size):
+    answer = f"Dice algo {group}. Fin"
+    events = await collect([answer] if size is None else split(answer, size), grouped_chunks())
+    assert text_of(events) == "Dice algo [1][2]. Fin"
+    quotes = [d["quote"] for e, d in events if e == "citation"]
+    assert [GROUP_Q1 in quotes[0], GROUP_Q2 in quotes[1]] == [True, True]
+    assert len(quotes) == 2
+    assert events[-1][1]["dropped_citations"] == 0
+
+
+@pytest.mark.parametrize("size", [None, 1, 4])
+async def test_grouped_marker_with_one_bad_quote_keeps_the_good_one(size):
+    answer = f'Dice algo [[1: "{GROUP_Q1}"], [2: "frase inventada que no existe"]]. Fin'
+    events = await collect([answer] if size is None else split(answer, size), grouped_chunks())
+    assert text_of(events) == "Dice algo [1]. Fin"
+    quotes = [d["quote"] for e, d in events if e == "citation"]
+    assert len(quotes) == 1
+    assert GROUP_Q1 in quotes[0]
+    assert events[-1][1]["dropped_citations"] == 1
+
+
+def test_parser_grouped_marker_yields_separate_markers():
+    p = MarkerParser()
+    out = []
+    for piece in split('a [[2: "x y"], [3: "z w"]] b [[4: "q"]; [5: "r"]]', 2):
+        out += p.feed(piece)
+    out += p.flush()
+    assert [x for x in out if isinstance(x, Marker)] == [
+        Marker(2, "x y"),
+        Marker(3, "z w"),
+        Marker(4, "q"),
+        Marker(5, "r"),
+    ]
+    assert "".join(x for x in out if isinstance(x, str)) == "a  b "
+
+
+def test_parser_malformed_group_is_one_dropped_marker():
+    p = MarkerParser()
+    assert p.feed('[[2: "x"], oops]] z') == [Marker(None, '[[2: "x"], oops]]'), " z"]
