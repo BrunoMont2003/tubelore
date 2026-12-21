@@ -332,3 +332,141 @@ def test_parser_grouped_marker_yields_separate_markers():
 def test_parser_malformed_group_is_one_dropped_marker():
     p = MarkerParser()
     assert p.feed('[[2: "x"], oops]] z') == [Marker(None, '[[2: "x"], oops]]'), " z"]
+
+
+P1 = "porque es la estrategia más sencilla"
+P2 = "gracias por ver el vídeo"
+SIZES = [None, 1, 3, 7]
+
+
+def pieces(answer, size):
+    return [answer] if size is None else split(answer, size)
+
+
+def citation_quotes(events):
+    return [d["quote"] for e, d in events if e == "citation"]
+
+
+def dropped_of(events):
+    return events[-1][1]["dropped_citations"]
+
+
+@pytest.mark.parametrize("size", [1, 2, 5])
+def test_parser_bare_references_yield_bare_markers_and_no_text(size):
+    p = MarkerParser()
+    out = []
+    for piece in split("a [[2]] b [[3], [4]] c [[5, 6]] d [[ 7 ; 8 ]]", size):
+        out += p.feed(piece)
+    out += p.flush()
+    assert [x for x in out if isinstance(x, Marker)] == [
+        Marker(n, "", bare=True) for n in (2, 3, 4, 5, 6, 7, 8)
+    ]
+    assert "".join(x for x in out if isinstance(x, str)) == "a  b  c  d "
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_bare_reference_after_verified_quote_reuses_the_number(size):
+    answer = f'Uno [[1: "{P1}"]]. Dos [[1]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Uno [1]. Dos [1]. Fin"
+    assert len(citation_quotes(events)) == 1
+    assert dropped_of(events) == 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_bare_reference_without_prior_citation_is_dropped_without_text(size):
+    events = await collect(pieces("Uno [[1]]. Fin", size))
+    assert text_of(events) == "Uno. Fin"
+    assert citation_quotes(events) == []
+    assert dropped_of(events) == 1
+
+
+@pytest.mark.parametrize("group", ["[[1], [2]]", "[[1, 2]]", "[[1]; [2]]"])
+@pytest.mark.parametrize("size", SIZES)
+async def test_bare_group_reuses_known_chunks_and_drops_the_rest(group, size):
+    answer = f'Uno [[1: "{P1}"]]. Dos {group}. Fin'
+    events = await collect(pieces(answer, size), grouped_chunks())
+    assert text_of(events) == "Uno [1]. Dos [1]. Fin"
+    assert len(citation_quotes(events)) == 1
+    assert dropped_of(events) == 1
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_bare_group_of_two_known_chunks_renders_both_numbers(size):
+    answer = f'A [[1: "{P1}"]] B [[2: "{GROUP_Q2}"]]. C [[2], [1]]. Fin'
+    events = await collect(pieces(answer, size), grouped_chunks())
+    assert text_of(events) == "A [1] B [2]. C [2][1]. Fin"
+    assert len(citation_quotes(events)) == 2
+    assert dropped_of(events) == 0
+
+
+async def test_bare_reference_out_of_range_is_dropped():
+    events = await collect([f'A [[1: "{P1}"]] B [[9]].'])
+    assert text_of(events) == "A [1] B."
+    assert dropped_of(events) == 1
+
+
+async def test_bare_reference_reports_dropped_marker_to_callback():
+    seen = []
+    llm = FakeLLM(["x [[1]] y"])
+    _ = [e async for e in stream_answer(llm, "m", [chunk()], [], on_dropped=seen.append)]
+    assert seen == [Marker(1, "", bare=True)]
+
+
+@pytest.mark.parametrize("sep", ["...", " ... ", "…", " … "])
+@pytest.mark.parametrize("size", SIZES)
+async def test_ellipsis_quote_with_both_parts_present_yields_two_citations(sep, size):
+    answer = f'Dice [[1: "{P1}{sep}{P2}"]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Dice [1][2]. Fin"
+    assert [P1 in citation_quotes(events)[0], P2 in citation_quotes(events)[1]] == [True, True]
+    assert dropped_of(events) == 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_ellipsis_quote_with_one_missing_part_keeps_one_and_drops_one(size):
+    answer = f'Dice [[1: "{P1}... frase inventada que no existe"]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Dice [1]. Fin"
+    assert len(citation_quotes(events)) == 1
+    assert dropped_of(events) == 1
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_quote_with_all_parts_missing_is_dropped_per_part(size):
+    answer = 'Dice [[1: "frase inventada que no existe... otra frase que tampoco existe"]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Dice. Fin"
+    assert citation_quotes(events) == []
+    assert dropped_of(events) == 2
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_quote_passages_joined_by_comma_are_split(size):
+    answer = f'Dice [[1: "{P1}", "{P2}"]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Dice [1][2]. Fin"
+    assert len(citation_quotes(events)) == 2
+    assert dropped_of(events) == 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_parts_under_four_words_are_ignored(size):
+    answer = f'Dice [[1: "{P1}... y luego"]]. Fin'
+    events = await collect(pieces(answer, size))
+    assert text_of(events) == "Dice [1]. Fin"
+    assert len(citation_quotes(events)) == 1
+    assert dropped_of(events) == 0
+
+
+async def test_split_part_reuses_number_of_an_already_cited_passage():
+    events = await collect([f'A [[1: "{P1}"]] B [[1: "{P1}... {P2}"]].'])
+    assert text_of(events) == "A [1] B [1][2]."
+    assert len(citation_quotes(events)) == 2
+
+
+async def test_split_marker_reports_each_dropped_part_to_callback():
+    seen = []
+    llm = FakeLLM([f'x [[1: "{P1}... frase inventada que no existe"]] y'])
+    _ = [e async for e in stream_answer(llm, "m", [chunk()], [], on_dropped=seen.append)]
+    assert seen == [Marker(1, "frase inventada que no existe")]
