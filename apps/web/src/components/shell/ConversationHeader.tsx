@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import type { SourceProgress } from "../../lib/types";
 import { AddForm } from "../AddForm";
+import type { SourceActions } from "../SourceMenu";
 import { SourcesPanel } from "../SourcesPanel";
 
 function plural(n: number, one: string, many: string): string {
@@ -27,6 +28,7 @@ export function ConversationHeader({
   sourcesError,
   onAddSource,
   onRemoveSource,
+  sourceActions,
   onBrowseLibrary,
 }: {
   title: string;
@@ -35,6 +37,7 @@ export function ConversationHeader({
   sourcesError: string | null;
   onAddSource: (ref: string) => Promise<void>;
   onRemoveSource: (s: SourceProgress) => void;
+  sourceActions?: SourceActions;
   onBrowseLibrary?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -90,7 +93,7 @@ export function ConversationHeader({
           {sourcesError ? (
             <p className="text-sm text-danger">{sourcesError}</p>
           ) : (
-            <SourcesPanel sources={sources!} onRemove={onRemoveSource} />
+            <SourcesPanel sources={sources!} onRemove={onRemoveSource} actions={sourceActions} />
           )}
           {sources && sources.length > 0 && (
             <AddForm

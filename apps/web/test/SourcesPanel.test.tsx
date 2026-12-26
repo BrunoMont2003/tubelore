@@ -9,6 +9,7 @@ function source(over: Partial<SourceProgress> = {}): SourceProgress {
     kind: "channel",
     youtube_ref: "@JMZunzu",
     title: "Jose Manuel Zunzunegui",
+    sync_enabled: true,
     last_synced_at: "2026-12-13T16:00:00.000Z",
     videos_total: 10,
     videos_indexed: 6,

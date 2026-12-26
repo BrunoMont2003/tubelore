@@ -1,5 +1,6 @@
 import type { SourceProgress, Usage, User, Workspace } from "../../lib/types";
 import { Avatar } from "./Avatar";
+import type { SourceActions } from "../SourceMenu";
 import { ChannelsSection } from "./ChannelsSection";
 import { NewWorkspace } from "./NewWorkspace";
 import { SettingsIcon } from "./SettingsIcon";
@@ -32,6 +33,10 @@ export interface RailProps {
   libraryId?: string | null;
   onOpenLibrary?: (sourceId: string | null) => void;
   onAddSource?: (ref: string) => Promise<void>;
+  sourceActions?: SourceActions;
+  /** With `onDeleteWorkspace`, each workspace gets a rename/delete menu. */
+  onRenameWorkspace?: (id: string, name: string) => Promise<void>;
+  onDeleteWorkspace?: (workspace: Workspace) => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
   /** Current main view and how to switch it; the switcher shows only with both. */
@@ -40,13 +45,13 @@ export interface RailProps {
 }
 
 /** Desktop navigation column: workspaces, usage and account. */
-export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, sources, libraryId = null, onOpenLibrary, onAddSource, onOpenSettings, onSignOut, view, onViewChange }: RailProps) {
+export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, sources, libraryId = null, onOpenLibrary, onAddSource, sourceActions, onRenameWorkspace, onDeleteWorkspace, onOpenSettings, onSignOut, view, onViewChange }: RailProps) {
   return (
     <nav aria-label="Workspaces" className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-line bg-paper-2 px-3.5 py-5">
       <Brand />
       <div>
         <h2 className="mx-2 mb-1.5 text-xs font-semibold uppercase leading-none tracking-wider text-muted">Workspaces</h2>
-        <WorkspaceList workspaces={workspaces ?? []} activeId={activeId} disabled={busy} onSelect={onSelect} />
+        <WorkspaceList workspaces={workspaces ?? []} activeId={activeId} disabled={busy} onSelect={onSelect} onRename={onRenameWorkspace} onDelete={onDeleteWorkspace} />
       </div>
       {workspaces && workspaces.length > 0 && <NewWorkspace onCreate={onCreate} />}
       {activeId && view && onViewChange && (
@@ -67,7 +72,7 @@ export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCrea
         </div>
       )}
       {sources && onOpenLibrary && onAddSource && (
-        <ChannelsSection sources={sources} activeId={libraryId} onOpen={onOpenLibrary} onAddSource={onAddSource} />
+        <ChannelsSection sources={sources} activeId={libraryId} onOpen={onOpenLibrary} onAddSource={onAddSource} actions={sourceActions} />
       )}
       <div className="mt-auto grid gap-3">
         <UsageMeter usage={usage} onOwnKey={onOpenSettings} />

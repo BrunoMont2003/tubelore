@@ -4,6 +4,8 @@ import { AddForm } from "./components/AddForm";
 import { SignIn } from "./components/SignIn";
 import { Settings } from "./components/Settings";
 import { Onboarding } from "./components/Onboarding";
+import type { SourceActions } from "./components/SourceMenu";
+import { Toast, type ToastMessage } from "./components/Toast";
 import { Composer } from "./components/chat/Composer";
 import { EvidencePanel } from "./components/chat/EvidencePanel";
 import { QuotaNotice } from "./components/chat/QuotaNotice";
@@ -17,14 +19,19 @@ import { ViewTabs, type View } from "./components/shell/ViewTabs";
 import {
   addSource,
   createWorkspace,
+  deleteWorkspace,
   fetchMe,
   fetchSources,
   fetchUsage,
   fetchWorkspaces,
   QuotaExceededError,
+  moveSource,
   removeSource,
+  renameWorkspace,
+  setSourceSync,
   signOut,
   streamAnswer,
+  syncSourceNow,
   UnauthorizedError,
 } from "./lib/api";
 import type { ChatTurn, SourceProgress, Usage, User, Workspace } from "./lib/types";
@@ -97,6 +104,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const [view, setView] = useState<View>("chat");
   /** Source the library is filtered to; null shows every channel. */
   const [librarySource, setLibrarySource] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const desktop = useIsDesktop();
 
   /** Routes a failed call: an expired session returns to sign-in, anything else is the caller's to show. */
@@ -254,6 +262,83 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
     }
   }
 
+  /** Counts in the rail follow what changed server side (videos excluded, sources moved or removed). */
+  function reloadWorkspaces() {
+    fetchWorkspaces()
+      .then(setWorkspaces)
+      .catch((e: Error) => void expired(e));
+  }
+
+  /** Runs a management call; an expired session signs out, any other failure becomes a toast. */
+  async function manage(run: () => Promise<void>) {
+    try {
+      await run();
+    } catch (e) {
+      if (!expired(e)) setToast({ kind: "error", text: (e as Error).message });
+    }
+  }
+
+  async function rename(id: string, name: string) {
+    try {
+      const renamed = await renameWorkspace(id, name);
+      setWorkspaces((list) => list?.map((w) => (w.id === id ? { ...w, name: renamed.name } : w)) ?? list);
+    } catch (e) {
+      // The rename form shows other failures under its field.
+      if (expired(e)) return;
+      throw e;
+    }
+  }
+
+  async function removeWorkspace(w: Workspace) {
+    if (!window.confirm(`Delete "${w.name}"? Its sources and indexed videos are removed. This cannot be undone.`)) return;
+    await manage(async () => {
+      await deleteWorkspace(w.id);
+      const left = (workspaces ?? []).filter((x) => x.id !== w.id);
+      setWorkspaces(left);
+      if (w.id === workspaceId) {
+        const next = left[0];
+        if (next) selectWorkspace(next.id);
+        else {
+          setWorkspaceId("");
+          setSources(null);
+          setSourcesError(null);
+          setTurns([]);
+          setActiveCitation(null);
+          setDeep(false);
+          setLibrarySource(null);
+          setView("chat");
+        }
+      }
+      reloadWorkspaces();
+    });
+  }
+
+  const sourceActions: SourceActions = {
+    moveTargets: (workspaces ?? []).filter((w) => w.id !== workspaceId),
+    onToggleSync: (s) =>
+      void manage(async () => {
+        const paused = s.sync_enabled !== false;
+        await setSourceSync(workspaceId, s.id, !paused);
+        setToast({ kind: "info", text: paused ? "Auto-sync paused" : "Auto-sync resumed" });
+        setRefresh((n) => n + 1);
+      }),
+    onSyncNow: (s) =>
+      void manage(async () => {
+        const { queued } = await syncSourceNow(workspaceId, s.id);
+        setToast({ kind: "info", text: queued ? "Sync queued" : "A sync is already queued or running" });
+        setRefresh((n) => n + 1);
+      }),
+    onMove: (s, targetId) =>
+      void manage(async () => {
+        await moveSource(workspaceId, s.id, targetId);
+        const target = workspaces?.find((w) => w.id === targetId);
+        setToast({ kind: "info", text: `Moved to ${target?.name ?? "the other workspace"}` });
+        setLibrarySource((cur) => (cur === s.id ? null : cur));
+        setRefresh((n) => n + 1);
+        reloadWorkspaces();
+      }),
+  };
+
   async function logout() {
     try {
       await signOut();
@@ -289,6 +374,7 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           sourcesError={workspaceId ? sourcesError : null}
           onAddSource={add}
           onRemoveSource={remove}
+          sourceActions={sourceActions}
           onBrowseLibrary={() => openLibrary()}
         />
       )}
@@ -361,6 +447,12 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
       onAsk={() => setView("chat")}
       onAddSource={add}
       onRemoveSource={remove}
+      sourceActions={sourceActions}
+      onVideosChanged={() => {
+        setRefresh((n) => n + 1);
+        reloadWorkspaces();
+      }}
+      notify={setToast}
       expired={expired}
     />
   );
@@ -386,6 +478,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           view={view}
           onViewChange={(v) => (v === "library" ? openLibrary() : setView("chat"))}
           onAddSource={add}
+          sourceActions={sourceActions}
+          onRenameWorkspace={rename}
+          onDeleteWorkspace={removeWorkspace}
           onOpenSettings={openSettings}
           onSignOut={logout}
         />
@@ -408,11 +503,15 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           onCreate={create}
           onAddSource={add}
           onRemoveSource={remove}
+          sourceActions={sourceActions}
+          onRenameWorkspace={rename}
+          onDeleteWorkspace={removeWorkspace}
           onOpenSettings={openSettings}
           onSignOut={logout}
           onClose={() => setSheetOpen(false)}
         />
       )}
+      {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
       {settingsOpen && (
         <Settings
           onClose={() => setSettingsOpen(false)}

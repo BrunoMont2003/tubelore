@@ -1,5 +1,5 @@
 import { parseSseStream } from "./sse";
-import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, TelegramLink, TelegramStatus, Usage, User, VideoPage, VideoState, Workspace } from "./types";
+import type { AnswerEvent, ProviderModels, SavedApiKey, SourceProgress, TelegramLink, TelegramStatus, Usage, User, VideoFilter, VideoPage, Workspace } from "./types";
 
 /** The session is missing or expired; the UI goes back to the sign-in screen. */
 export class UnauthorizedError extends Error {
@@ -102,6 +102,14 @@ export async function createWorkspace(name: string): Promise<Workspace> {
   return (await request("/v1/workspaces", postJson({ name }))).json();
 }
 
+export async function renameWorkspace(workspaceId: string, name: string): Promise<Workspace> {
+  return (await request(`/v1/workspaces/${encodeURIComponent(workspaceId)}`, postJson({ name }, "PATCH"))).json();
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  await request(`/v1/workspaces/${encodeURIComponent(workspaceId)}`, { method: "DELETE" });
+}
+
 export async function fetchSources(workspaceId: string, signal?: AbortSignal): Promise<SourceProgress[]> {
   const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/sources`;
   return (await request(path, { signal }, "Could not load sources")).json();
@@ -109,7 +117,7 @@ export async function fetchSources(workspaceId: string, signal?: AbortSignal): P
 
 export interface VideoQuery {
   source?: string;
-  state?: VideoState;
+  state?: VideoFilter;
   q?: string;
   limit?: number;
   offset?: number;
@@ -137,6 +145,34 @@ export async function addSource(workspaceId: string, ref: string): Promise<Sourc
 export async function removeSource(workspaceId: string, sourceId: string): Promise<void> {
   const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}`;
   await request(path, { method: "DELETE" });
+}
+
+const sourcePath = (workspaceId: string, sourceId: string) =>
+  `/v1/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}`;
+const videoPath = (workspaceId: string, videoId: string) =>
+  `/v1/workspaces/${encodeURIComponent(workspaceId)}/videos/${encodeURIComponent(videoId)}`;
+
+/** Pauses or resumes the source's automatic sync. */
+export async function setSourceSync(workspaceId: string, sourceId: string, enabled: boolean): Promise<SourceProgress> {
+  return (await request(sourcePath(workspaceId, sourceId), postJson({ sync_enabled: enabled }, "PATCH"))).json();
+}
+
+/** Resolves with `queued: false` when a sync of the source was already queued or running. */
+export async function syncSourceNow(workspaceId: string, sourceId: string): Promise<{ queued: boolean }> {
+  return (await request(`${sourcePath(workspaceId, sourceId)}/sync`, { method: "POST" })).json();
+}
+
+/** Moves the source to another workspace; a 409 carries the gateway's "already has this source" message. */
+export async function moveSource(workspaceId: string, sourceId: string, targetWorkspaceId: string): Promise<SourceProgress> {
+  return (await request(`${sourcePath(workspaceId, sourceId)}/move`, postJson({ workspace_id: targetWorkspaceId }))).json();
+}
+
+export async function retryVideo(workspaceId: string, videoId: string): Promise<void> {
+  await request(`${videoPath(workspaceId, videoId)}/retry`, { method: "POST" });
+}
+
+export async function setVideoExcluded(workspaceId: string, videoId: string, excluded: boolean): Promise<void> {
+  await request(videoPath(workspaceId, videoId), postJson({ excluded }, "PATCH"));
 }
 
 export async function fetchUsage(signal?: AbortSignal): Promise<Usage> {

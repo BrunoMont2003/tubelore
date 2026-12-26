@@ -88,7 +88,7 @@ describe("rail channels", () => {
     expect(first).toHaveTextContent("Up to date");
     const avatar = within(first).getByText("C");
     expect(avatar).toHaveClass("bg-channel-1");
-    const second = within(nav).getByRole("button", { name: /@second/ });
+    const second = within(nav).getByRole("button", { name: /^@second/ });
     expect(second).toHaveTextContent("2/10");
     expect(second).toHaveTextContent("Waiting");
     expect(within(second).getByText("S")).toHaveClass("bg-channel-2");
@@ -98,11 +98,11 @@ describe("rail channels", () => {
   it("opens the library filtered to the clicked channel", async () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspaces" });
-    fireEvent.click(await within(nav).findByRole("button", { name: /@second/ }));
+    fireEvent.click(await within(nav).findByRole("button", { name: /^@second/ }));
     const lib = await screen.findByRole("region", { name: "Library" });
     await within(lib).findByText("Video 1");
     expect(videoCalls[0]!.searchParams.get("source")).toBe("s2");
-    expect(within(nav).getByRole("button", { name: /@second/ })).toHaveAttribute("aria-current", "true");
+    expect(within(nav).getByRole("button", { name: /^@second/ })).toHaveAttribute("aria-current", "true");
   });
 
   it("the Library link opens the unfiltered library and Add reuses the add flow", async () => {
@@ -128,6 +128,16 @@ describe("rail channels", () => {
 });
 
 describe("library view", () => {
+  it("renders channel cards with their action menus as valid HTML", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<App />);
+    const library = await openLibrary();
+    await within(library).findByRole("button", { name: /^Actions for Chan/ });
+    const nesting = consoleError.mock.calls.filter((args) => /cannot be a descendant of|cannot contain a nested/.test(String(args[0])));
+    consoleError.mockRestore();
+    expect(nesting).toEqual([]);
+  });
+
   it("shows totals, channel cards and rows with date, length, state pill and external link", async () => {
     render(<App />);
     const lib = await openLibrary();

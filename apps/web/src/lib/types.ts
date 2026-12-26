@@ -15,6 +15,8 @@ export interface SourceProgress {
   kind: string;
   youtube_ref: string;
   title: string | null;
+  /** False while auto-sync is paused; "Sync now" still works. */
+  sync_enabled: boolean;
   last_synced_at: string | null;
   videos_total: number;
   videos_indexed: number;
@@ -71,6 +73,8 @@ export interface Citation {
 
 /** Library filter states: `pending` covers every state before indexing finishes. */
 export type VideoState = "indexed" | "pending" | "no_captions" | "failed";
+/** Library filter: a state, or the videos left out of answers in this workspace. */
+export type VideoFilter = VideoState | "excluded";
 
 export interface LibraryVideo {
   id: string;
@@ -79,6 +83,8 @@ export interface LibraryVideo {
   published_at: string | null;
   duration_s: number | null;
   state: VideoState;
+  /** Left out of answers and Deep mode in this workspace. */
+  excluded: boolean;
   source_ids: string[];
   url: string;
 }
@@ -88,7 +94,7 @@ export interface VideoPage {
   /** Videos matching every filter, for paging. */
   total: number;
   /** Per-state counts for the current source and search, ignoring the state filter. */
-  counts: { all: number } & Record<VideoState, number>;
+  counts: { all: number } & Record<VideoFilter, number>;
 }
 
 export interface AnswerStep {
