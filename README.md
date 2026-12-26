@@ -5,11 +5,14 @@
 > any AI assistant — with answers that cite the exact second they came from.
 
 <p>
-  <img src="docs/images/reading-room-desktop.png" alt="Tubelore web app: workspace rail, a Deep answer in Spanish with citation markers, and the Evidence column with quotes and timestamps" width="720">
-  <img src="docs/images/reading-room-mobile.png" alt="Tubelore on a phone: the same answer with citations as a horizontal row and the composer below" width="195">
+  <img src="docs/images/reading-room-desktop.png" alt="Tubelore web app: workspace rail with indexed channels, a Markdown answer with citation markers, and the Evidence column grouping quotes by video with channel, month and timestamps" width="720">
+  <img src="docs/images/reading-room-mobile.png" alt="Tubelore on a phone: Ask and Library tabs, the same answer with citations grouped by video in a horizontal row, and the composer below" width="195">
+</p>
+<p>
+  <img src="docs/images/library-desktop.png" alt="Tubelore Library view: channel cards with indexing progress, state chips with counts, and the table of videos with publish date, length and status" width="720">
 </p>
 
-<sub>Screenshots use demo content (illustrative titles and quotes). Visual spec: <code>design/app-redesign/01-reading-room.html</code>; tokens: <code>design/system.md</code>.</sub>
+<sub>Screenshots use demo content (illustrative channels, titles and quotes). Visual specs: <code>design/app-redesign/01-reading-room.html</code> and <code>design/library-ux/01-channels-and-library.html</code>; tokens: <code>design/system.md</code>.</sub>
 
 ## Status
 
