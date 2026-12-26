@@ -272,7 +272,10 @@ describe("library view", () => {
     fireEvent.click(within(lib).getByRole("button", { name: /^Chan/ }));
     fireEvent.click(await within(lib).findByRole("button", { name: /^Indexed/ }));
     await waitFor(() => expect(videoCalls.at(-1)!.searchParams.get("state")).toBe("indexed"));
+    // Picking a workspace lands on its chat; reopening the library must start unfiltered.
     fireEvent.click(screen.getByRole("button", { name: /^Other/ }));
+    expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Workspaces" })).getByRole("button", { name: "Library" }));
     await waitFor(() => expect(videoCalls.at(-1)!.pathname).toBe("/v1/workspaces/w2/videos"));
     expect(videoCalls.at(-1)!.searchParams.has("source")).toBe(false);
     expect(videoCalls.at(-1)!.searchParams.has("state")).toBe(false);

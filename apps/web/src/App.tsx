@@ -206,6 +206,9 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
   const empty = workspaces !== null && workspaces.length === 0;
 
   function selectWorkspace(id: string) {
+    setView("chat");
+    // The sources effect only reloads when the id changes, so the current workspace must keep its state.
+    if (id === workspaceId) return;
     setWorkspaceId(id);
     setSources(null);
     setSourcesError(null);
@@ -380,6 +383,8 @@ function Chat({ user, onSignedOut }: { user: User; onSignedOut: () => void }) {
           sources={workspaceId ? sources : null}
           libraryId={showLibrary ? librarySource : null}
           onOpenLibrary={openLibrary}
+          view={view}
+          onViewChange={(v) => (v === "library" ? openLibrary() : setView("chat"))}
           onAddSource={add}
           onOpenSettings={openSettings}
           onSignOut={logout}

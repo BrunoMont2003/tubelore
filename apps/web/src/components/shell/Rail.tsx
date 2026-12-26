@@ -34,10 +34,13 @@ export interface RailProps {
   onAddSource?: (ref: string) => Promise<void>;
   onOpenSettings: () => void;
   onSignOut: () => void;
+  /** Current main view and how to switch it; the switcher shows only with both. */
+  view?: "chat" | "library";
+  onViewChange?: (view: "chat" | "library") => void;
 }
 
 /** Desktop navigation column: workspaces, usage and account. */
-export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, sources, libraryId = null, onOpenLibrary, onAddSource, onOpenSettings, onSignOut }: RailProps) {
+export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCreate, sources, libraryId = null, onOpenLibrary, onAddSource, onOpenSettings, onSignOut, view, onViewChange }: RailProps) {
   return (
     <nav aria-label="Workspaces" className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-line bg-paper-2 px-3.5 py-5">
       <Brand />
@@ -46,6 +49,23 @@ export function Rail({ user, usage, workspaces, activeId, busy, onSelect, onCrea
         <WorkspaceList workspaces={workspaces ?? []} activeId={activeId} disabled={busy} onSelect={onSelect} />
       </div>
       {workspaces && workspaces.length > 0 && <NewWorkspace onCreate={onCreate} />}
+      {activeId && view && onViewChange && (
+        <div className="grid gap-0.5">
+          {(["chat", "library"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-current={view === v ? "page" : undefined}
+              onClick={() => onViewChange(v)}
+              className={`rounded-lg px-2.5 py-2 text-left text-sm ${
+                view === v ? "bg-surface font-semibold text-ink ring-1 ring-line" : "text-ink-2 hover:bg-paper-hover"
+              }`}
+            >
+              {v === "chat" ? "Ask" : "Library"}
+            </button>
+          ))}
+        </div>
+      )}
       {sources && onOpenLibrary && onAddSource && (
         <ChannelsSection sources={sources} activeId={libraryId} onOpen={onOpenLibrary} onAddSource={onAddSource} />
       )}

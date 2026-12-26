@@ -249,3 +249,48 @@ describe("browser scroll API", () => {
     }
   });
 });
+
+describe("rail navigation", () => {
+  function signedInWithLibrary() {
+    routes["GET /v1/me"] = () => json(200, ME);
+    routes["GET /v1/workspaces"] = () => json(200, [{ id: "w1", name: "Main", videos_indexed: 3 }]);
+    routes["GET /v1/workspaces/w1/sources"] = () => json(200, [source()]);
+    routes["GET /v1/workspaces/w1/videos"] = () =>
+      json(200, { videos: [], total: 0, counts: { all: 0, indexed: 0, pending: 0, no_captions: 0, failed: 0 } });
+  }
+
+  it("keeps the channels and the conversation when the current workspace is clicked again", async () => {
+    signedInWithLibrary();
+    render(<App />);
+    expect(await screen.findByRole("progressbar", { name: "Chan progress" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Question"), { target: { value: "draft question" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Main/ }));
+    expect(screen.getByRole("progressbar", { name: "Chan progress" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Question")).toHaveValue("draft question");
+  });
+
+  it("returns from the library to the chat when the workspace is clicked", async () => {
+    signedInWithLibrary();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Browse library" }));
+    expect(await screen.findByRole("region", { name: "Library" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Main/ }));
+    expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Question")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Chan progress" })).toBeInTheDocument();
+  });
+
+  it("switches between Ask and Library from the rail and marks the current view", async () => {
+    signedInWithLibrary();
+    render(<App />);
+    const rail = await screen.findByRole("navigation", { name: "Workspaces" });
+    const ask = await within(rail).findByRole("button", { name: "Ask" });
+    expect(ask).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(rail).getByRole("button", { name: "Library" }));
+    expect(await screen.findByRole("region", { name: "Library" })).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: "Library" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(rail).getByRole("button", { name: "Ask" }));
+    expect(screen.queryByRole("region", { name: "Library" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Question")).toBeInTheDocument();
+  });
+});
