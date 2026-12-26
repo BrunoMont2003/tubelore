@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { SourceProgress, Usage, Workspace } from "../../lib/types";
 import { AddForm } from "../AddForm";
+import type { SourceActions } from "../SourceMenu";
 import { SourcesPanel } from "../SourcesPanel";
 import { NewWorkspace } from "./NewWorkspace";
 import { Sheet } from "./Sheet";
@@ -18,6 +19,9 @@ export interface MobileSheetProps {
   onCreate: (name: string) => Promise<void>;
   onAddSource: (ref: string) => Promise<void>;
   onRemoveSource: (s: SourceProgress) => void;
+  sourceActions: SourceActions;
+  onRenameWorkspace: (id: string, name: string) => Promise<void>;
+  onDeleteWorkspace: (workspace: Workspace) => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
   onClose: () => void;
@@ -45,6 +49,8 @@ export function MobileSheet(p: MobileSheetProps) {
             p.onSelect(id);
             p.onClose();
           }}
+          onRename={p.onRenameWorkspace}
+          onDelete={p.onDeleteWorkspace}
         />
         <NewWorkspace onCreate={p.onCreate} />
       </Section>
@@ -53,7 +59,7 @@ export function MobileSheet(p: MobileSheetProps) {
           {p.sourcesError ? (
             <p className="text-sm text-danger">{p.sourcesError}</p>
           ) : p.sources ? (
-            <SourcesPanel sources={p.sources} onRemove={p.onRemoveSource} />
+            <SourcesPanel sources={p.sources} onRemove={p.onRemoveSource} actions={p.sourceActions} />
           ) : (
             <p className="text-sm text-muted">Loading sources…</p>
           )}

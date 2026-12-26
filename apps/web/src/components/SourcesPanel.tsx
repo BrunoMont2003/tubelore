@@ -1,5 +1,6 @@
 import { formatRelative } from "../lib/time";
 import type { SourceProgress } from "../lib/types";
+import { SourceMenu, type SourceActions } from "./SourceMenu";
 
 /** Percent of a source's videos in a final state (indexed, or no captions to index). */
 export function percentDone(s: SourceProgress): number {
@@ -24,16 +25,20 @@ export function statusLabel(s: SourceProgress): { text: string; done: boolean } 
 export function syncStatus(s: SourceProgress, now: Date): string {
   if (!s.last_synced_at) return "Waiting for the first check";
   const checked = `Checked ${formatRelative(s.last_synced_at, now)}`;
+  if (s.sync_enabled === false) return `${checked} · auto-sync paused`;
   return s.next_sync_at ? `${checked} · next check ${formatRelative(s.next_sync_at, now)}` : checked;
 }
 
 export function SourcesPanel({
   sources,
   onRemove,
+  actions,
   now = () => new Date(),
 }: {
   sources: SourceProgress[];
   onRemove?: (source: SourceProgress) => void;
+  /** Pause/resume, sync now and move, in a menu per source. */
+  actions?: SourceActions;
   /** Injectable clock for relative times. */
   now?: () => Date;
 }) {
@@ -63,6 +68,7 @@ export function SourcesPanel({
                     Remove
                   </button>
                 )}
+                {actions && <SourceMenu source={s} actions={actions} />}
               </span>
             </div>
             <div

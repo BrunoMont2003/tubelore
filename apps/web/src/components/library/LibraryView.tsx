@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchVideos } from "../../lib/api";
-import type { LibraryVideo, SourceProgress, VideoPage, VideoState } from "../../lib/types";
+import { fetchVideos, retryVideo, setVideoExcluded } from "../../lib/api";
+import type { LibraryVideo, SourceProgress, VideoFilter, VideoPage, VideoState } from "../../lib/types";
+import { ActionMenu, type MenuAction } from "../ActionMenu";
 import { AddForm } from "../AddForm";
+import { SourceMenu, type SourceActions } from "../SourceMenu";
+import type { ToastMessage } from "../Toast";
 import { details, percentDone, statusLabel, syncStatus } from "../SourcesPanel";
 import { ChannelAvatar, channelName } from "./ChannelAvatar";
 import { formatLength, formatPublished } from "./format";
@@ -10,12 +13,13 @@ import { formatLength, formatPublished } from "./format";
 const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 250;
 
-const CHIPS: { id: VideoState | "all"; label: string }[] = [
+const CHIPS: { id: VideoFilter | "all"; label: string }[] = [
   { id: "all", label: "All" },
   { id: "indexed", label: "Indexed" },
   { id: "pending", label: "Pending" },
   { id: "no_captions", label: "No captions" },
   { id: "failed", label: "Failed" },
+  { id: "excluded", label: "Excluded" },
 ];
 
 const PILLS: Record<VideoState, { label: string; cls: string }> = {
@@ -25,9 +29,18 @@ const PILLS: Record<VideoState, { label: string; cls: string }> = {
   failed: { label: "Failed", cls: "bg-danger-soft text-danger" },
 };
 
-function StatePill({ state }: { state: VideoState }) {
+function StatePill({ state, excluded }: { state: VideoState; excluded: boolean }) {
   const p = PILLS[state];
-  return <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${p.cls}`}>{p.label}</span>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${p.cls}`}>{p.label}</span>
+      {excluded && (
+        <span className="inline-flex whitespace-nowrap rounded-full border border-line-strong bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink-2">
+          Excluded
+        </span>
+      )}
+    </span>
+  );
 }
 
 function YouTubeLink({ video }: { video: LibraryVideo }) {
@@ -47,12 +60,14 @@ function ChannelCard({
   pressed,
   onSelect,
   onRemove,
+  actions,
 }: {
   source: SourceProgress;
   index: number;
   pressed: boolean;
   onSelect: () => void;
   onRemove: (s: SourceProgress) => void;
+  actions?: SourceActions;
 }) {
   const name = channelName(source);
   const label = statusLabel(source);
@@ -85,8 +100,10 @@ function ChannelCard({
           <span key={e}>{e}</span>
         ))}
       </p>
-      <p className="flex items-center justify-between gap-2 text-xs text-muted">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted">
         <span>{syncStatus(source, new Date())}</span>
+        <span className="flex items-center gap-1">
+        {actions && <SourceMenu source={source} actions={actions} />}
         <button
           type="button"
           aria-label={`Remove ${name}`}
@@ -95,7 +112,8 @@ function ChannelCard({
         >
           Remove
         </button>
-      </p>
+        </span>
+      </div>
     </div>
   );
 }
@@ -111,6 +129,11 @@ export interface LibraryViewProps {
   onAsk: () => void;
   onAddSource: (ref: string) => Promise<void>;
   onRemoveSource: (s: SourceProgress) => void;
+  sourceActions?: SourceActions;
+  /** The videos' states or exclusions changed: counts elsewhere need a refresh. */
+  onVideosChanged?: () => void;
+  /** Shows the result of a video action. */
+  notify?: (toast: ToastMessage) => void;
   /** Handles an expired session; true when the error was one. */
   expired: (e: unknown) => boolean;
 }
@@ -126,9 +149,12 @@ export function LibraryView({
   onAsk,
   onAddSource,
   onRemoveSource,
+  sourceActions,
+  onVideosChanged,
+  notify,
   expired,
 }: LibraryViewProps) {
-  const [state, setState] = useState<VideoState | undefined>();
+  const [state, setState] = useState<VideoFilter | undefined>();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState<VideoPage | null>(null);
@@ -182,6 +208,31 @@ export function LibraryView({
       if (ctl.signal.aborted || expired(e)) return;
       setMore({ busy: false, error: (e as Error).message });
     }
+  }
+
+  /** Runs a per-video action, then reloads the list and tells the app so counts elsewhere follow. */
+  async function videoAction(run: () => Promise<void>, done: string) {
+    try {
+      await run();
+      setAttempt((n) => n + 1);
+      onVideosChanged?.();
+      notify?.({ kind: "info", text: done });
+    } catch (e) {
+      if (!expired(e)) notify?.({ kind: "error", text: (e as Error).message });
+    }
+  }
+
+  function videoActions(v: LibraryVideo): MenuAction[] {
+    const actions: MenuAction[] = [];
+    if (v.state === "failed") {
+      actions.push({ label: "Retry", onSelect: () => videoAction(() => retryVideo(workspaceId, v.id), `Retrying "${titleOf(v)}"`) });
+    }
+    actions.push(
+      v.excluded
+        ? { label: "Include in answers", onSelect: () => videoAction(() => setVideoExcluded(workspaceId, v.id, false), `"${titleOf(v)}" is included again`) }
+        : { label: "Exclude from answers", onSelect: () => videoAction(() => setVideoExcluded(workspaceId, v.id, true), `"${titleOf(v)}" is excluded from answers`) },
+    );
+    return actions;
   }
 
   function clearFilters() {
@@ -268,7 +319,7 @@ export function LibraryView({
             <th scope="col" className="px-3 py-2 font-semibold">Published</th>
             <th scope="col" className="px-3 py-2 font-semibold">Length</th>
             <th scope="col" className="px-3 py-2 font-semibold">Status</th>
-            <th scope="col" className="py-2 pl-3"><span className="sr-only">Open</span></th>
+            <th scope="col" className="py-2 pl-3"><span className="sr-only">Open and actions</span></th>
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
@@ -277,8 +328,13 @@ export function LibraryView({
               <td className="py-2.5 pr-3 font-semibold">{titleOf(v)}</td>
               <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ink-2">{formatPublished(v.published_at)}</td>
               <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[13px] tabular-nums text-ink-2">{formatLength(v.duration_s)}</td>
-              <td className="px-3 py-2.5"><StatePill state={v.state} /></td>
-              <td className="py-2.5 pl-3 text-right"><YouTubeLink video={v} /></td>
+              <td className="px-3 py-2.5"><StatePill state={v.state} excluded={v.excluded} /></td>
+              <td className="py-1.5 pl-3">
+                <div className="flex items-center justify-end gap-1">
+                  <YouTubeLink video={v} />
+                  <ActionMenu label={`Actions for ${titleOf(v)}`} actions={videoActions(v)} />
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -290,11 +346,14 @@ export function LibraryView({
         {videos.map((v) => (
           <li key={v.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-3">
             <b className="text-sm">{titleOf(v)}</b>
-            <StatePill state={v.state} />
+            <StatePill state={v.state} excluded={v.excluded} />
             <small className="text-xs tabular-nums text-muted">
               {formatPublished(v.published_at)} · {formatLength(v.duration_s)}
             </small>
-            <YouTubeLink video={v} />
+            <span className="flex items-center justify-end gap-1">
+              <YouTubeLink video={v} />
+              <ActionMenu label={`Actions for ${titleOf(v)}`} actions={videoActions(v)} />
+            </span>
           </li>
         ))}
       </ul>
@@ -356,6 +415,7 @@ export function LibraryView({
                   pressed={s.id === sourceId}
                   onSelect={() => onSourceChange(s.id === sourceId ? null : s.id)}
                   onRemove={onRemoveSource}
+                  actions={sourceActions}
                 />
               ))}
               <div className="grid content-start gap-2 rounded-xl border border-dashed border-line-dashed p-3.5">

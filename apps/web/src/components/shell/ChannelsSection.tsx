@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SourceProgress } from "../../lib/types";
 import { AddForm } from "../AddForm";
+import { SourceMenu, type SourceActions } from "../SourceMenu";
 import { ChannelAvatar, channelName } from "../library/ChannelAvatar";
 import { percentDone, statusLabel } from "../SourcesPanel";
 
@@ -10,6 +11,7 @@ export function ChannelsSection({
   activeId,
   onOpen,
   onAddSource,
+  actions,
 }: {
   sources: SourceProgress[];
   /** Source whose library is open, if any. */
@@ -17,6 +19,8 @@ export function ChannelsSection({
   /** Opens the library filtered to a source, or unfiltered for null. */
   onOpen: (sourceId: string | null) => void;
   onAddSource: (ref: string) => Promise<void>;
+  /** Pause/resume, sync now and move, in a menu per channel. */
+  actions?: SourceActions;
 }) {
   const [adding, setAdding] = useState(false);
   return (
@@ -28,12 +32,12 @@ export function ChannelsSection({
           const pct = percentDone(s);
           const active = s.id === activeId;
           return (
-            <li key={s.id}>
+            <li key={s.id} className="flex items-start gap-0.5">
               <button
                 type="button"
                 aria-current={active ? "true" : undefined}
                 onClick={() => onOpen(s.id)}
-                className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left ${
+                className={`flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left ${
                   active ? "bg-surface ring-1 ring-line" : "hover:bg-paper-hover"
                 }`}
               >
@@ -58,6 +62,7 @@ export function ChannelsSection({
                   <span className={`text-xs ${label?.done ? "text-ok" : "text-warn"}`}>{label?.text ?? "Waiting"}</span>
                 </span>
               </button>
+              {actions && <SourceMenu source={s} actions={actions} />}
             </li>
           );
         })}
