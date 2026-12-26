@@ -21,12 +21,7 @@ export function ChannelsSection({
   const [adding, setAdding] = useState(false);
   return (
     <div>
-      <div className="mx-2 mb-1.5 flex items-center justify-between">
-        <h2 className="text-xs font-semibold uppercase leading-none tracking-wider text-muted">Channels</h2>
-        <button type="button" onClick={() => onOpen(null)} className="rounded text-xs font-medium text-accent hover:underline">
-          Library
-        </button>
-      </div>
+      <h2 className="mx-2 mb-1.5 text-xs font-semibold uppercase leading-none tracking-wider text-muted">Channels</h2>
       <ul className="grid gap-0.5">
         {sources.map((s, i) => {
           const label = statusLabel(s);
@@ -44,9 +39,9 @@ export function ChannelsSection({
               >
                 <ChannelAvatar source={s} index={i} size="sm" />
                 <span className="grid min-w-0 flex-1 gap-1">
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className={`truncate text-sm ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{channelName(s)}</span>
-                    <span className="font-mono text-xs tabular-nums text-muted">
+                  <span className="flex min-w-0 items-baseline justify-between gap-2">
+                    <span title={channelName(s)} className={`min-w-0 truncate text-sm ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{channelName(s)}</span>
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-muted">
                       {s.videos_indexed}/{s.videos_total}
                     </span>
                   </span>
