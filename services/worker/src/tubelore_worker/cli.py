@@ -12,7 +12,7 @@ from tubelore_core.embeddings import (
 )
 from tubelore_core.models import VideoState
 
-from tubelore_worker import pipeline, runner
+from tubelore_worker import chain, pipeline, runner
 from tubelore_worker.pipeline import Deps, WorkerConfig
 from tubelore_worker.sponsorblock import HttpSponsorBlock
 from tubelore_worker.transcripts import HttpOEmbed, make_transcript_provider
@@ -46,6 +46,7 @@ def build_deps() -> Deps:
         settings.supadata_api_key.get_secret_value(),
         deps.fetcher,
         deps.polite_sleep,
+        fetchtranscript_api_key=settings.fetchtranscript_api_key.get_secret_value(),
     )
     return deps
 
@@ -221,6 +222,14 @@ def run(
     cooldown: float = typer.Option(600.0, "--cooldown", min=0, help="First 429 cooldown (s)."),
     cooldown_factor: float = typer.Option(2.0, "--cooldown-factor", min=1, help="Growth per 429."),
     cooldown_cap: float = typer.Option(7200.0, "--cooldown-cap", min=0, help="Max cooldown (s)."),
+    concurrency: int = typer.Option(
+        None,
+        "--concurrency",
+        min=1,
+        envvar="INGEST_CONCURRENCY",
+        help="Videos ingested at once with API transcript providers (default 4). "
+        "Ignored with ytdlp, which stays sequential with its delay.",
+    ),
 ) -> None:
     """Run the job loop, queueing due source syncs on start and every SYNC_CHECK_SECONDS.
 
@@ -236,6 +245,10 @@ def run(
     deps.config.cooldown_start_s = cooldown
     deps.config.cooldown_factor = cooldown_factor
     deps.config.cooldown_cap_s = cooldown_cap
+    if hasattr(deps.transcripts, "set_cooldown"):
+        deps.transcripts.set_cooldown(cooldown, cooldown_factor, cooldown_cap)
+    api_provider = not getattr(deps.transcripts, "needs_info", True)
+    workers = (concurrency or pipeline.DEFAULT_INGEST_CONCURRENCY) if api_provider else 1
     with connect(ctx.obj) as conn:
         try:  # never write vectors from a different model next to the stored ones
             check_embedding_model(conn, get_settings().embedding_model)
@@ -251,6 +264,8 @@ def run(
                 max_cooldowns=max_cooldowns,
                 sync_check_s=None if once else sync_check,
                 sync_interval_h=sync_interval,
+                concurrency=workers,
+                connect_factory=lambda: connect(ctx.obj),
             )
         except runner.MaxCooldownsReached as e:
             typer.echo(f"processed {e.processed} jobs")
@@ -264,21 +279,34 @@ def run(
 
 @app.command()
 def budget(ctx: typer.Context) -> None:
-    """Show paid transcripts used this UTC month / TRANSCRIPT_MONTHLY_LIMIT, paused videos and
+    """Show transcripts used this UTC month against each limit (per provider with
+    TRANSCRIPT_PROVIDER=chain, else supadata / TRANSCRIPT_MONTHLY_LIMIT), paused videos and
     the owner's LLM spend this month / OWNER_LLM_MONTHLY_USD."""
+    settings = get_settings()
     try:
         limit = pipeline.transcript_monthly_limit()
+        chain_limits = chain.chain_limits() if settings.transcript_provider == "chain" else None
     except ValueError as e:
         raise _fail(str(e)) from e
     with connect(ctx.obj) as conn:
-        used = pipeline.transcripts_used(conn, "supadata", datetime.now(UTC))
+        now = datetime.now(UTC)
+        if chain_limits is None:
+            usage = [
+                ("transcripts this month", pipeline.transcripts_used(conn, "supadata", now), limit)
+            ]
+        else:
+            usage = [
+                (f"transcripts {label}", pipeline.transcripts_used(conn, key, now), cap)
+                for key, label, cap in chain.slot_limits(chain_limits)
+            ]
         paused = pipeline.paused_videos(conn)
         month = datetime.now(UTC).date().replace(day=1)
         row = conn.execute("select usd from llm_spend where month = %s", (month,)).fetchone()
     spend = row[0] if row else 0
-    typer.echo(f"transcripts this month\t{used} / {limit}")
+    for label, used, cap in usage:
+        typer.echo(f"{label}\t{used} / {cap}")
     typer.echo(f"paused videos\t{paused}")
-    typer.echo(f"llm spend this month\t${spend:.2f} / ${get_settings().owner_llm_monthly_usd:g}")
+    typer.echo(f"llm spend this month\t${spend:.2f} / ${settings.owner_llm_monthly_usd:g}")
 
 
 @app.command()

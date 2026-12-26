@@ -5,6 +5,8 @@
 - `supadata`: hosted API that fetches the same captions through its own infrastructure, so
   ingestion is fast and parallel. Always called with `mode=native` (existing captions only,
   1 credit per video) so it never bills AI transcription.
+- `fetchtranscript`: hosted API, 100 free calls per month, then pay as you go; failed calls
+  are free. Only used inside the provider chain (`chain.py`), never on its own.
 
 Every provider returns segments with real caption timestamps; citations depend on them.
 """
@@ -87,6 +89,43 @@ class SupadataTranscripts:
         return Transcript(segments, body.get("lang"))
 
 
+class FetchTranscriptTranscripts:
+    needs_info = False  # works from the video id alone
+    name = "fetchtranscript"
+    URL = "https://api.fetchtranscript.com/v1/transcripts/{video_id}"
+
+    def __init__(self, api_key: str, *, http: httpx.Client | None = None, timeout_s: float = 60):
+        self._api_key = api_key
+        self._http = http or httpx.Client(timeout=timeout_s)
+
+    def fetch(self, info: VideoInfo) -> Transcript | None:
+        params = {"lang": base_lang(info.language)} if info.language else {}
+        resp = self._http.get(
+            self.URL.format(video_id=info.youtube_id),
+            params=params,
+            headers={"X-API-Key": self._api_key},
+        )
+        if resp.status_code == 404:  # video or transcript not found
+            return None
+        if resp.status_code in (402, 429):  # out of credits / rate limited: this provider rests
+            raise RateLimitedError(f"fetchtranscript: HTTP {resp.status_code} (rate limited)")
+        if resp.status_code != 200:
+            raise RuntimeError(f"fetchtranscript: unexpected HTTP {resp.status_code}")
+        body = resp.json()
+        segments = [
+            Segment(
+                start=item["start"],
+                end=item["start"] + item["duration"],
+                text=" ".join(item["text"].split()),
+            )
+            for item in body.get("segments") or []
+            if item.get("text", "").strip() and not _NOISE.match(item["text"].strip())
+        ]
+        # A 200 is billed even when it holds only noise: return it (empty) so the chain keeps
+        # the charge; only the 404 above is free.
+        return Transcript(segments, body.get("language"))
+
+
 class OEmbedClient(Protocol):
     def title(self, youtube_id: str) -> str | None:
         """The video's original title, or None when unknown."""
@@ -118,6 +157,8 @@ def make_transcript_provider(
     supadata_api_key: str | None,
     fetcher: CaptionFetcher,
     polite_sleep: Callable[[], None],
+    *,
+    fetchtranscript_api_key: str | None = None,
 ) -> TranscriptProvider:
     if name == "ytdlp":
         return YtDlpTranscripts(fetcher, polite_sleep)
@@ -125,4 +166,8 @@ def make_transcript_provider(
         if not supadata_api_key:
             raise ValueError("TRANSCRIPT_PROVIDER=supadata requires SUPADATA_API_KEY")
         return SupadataTranscripts(supadata_api_key)
-    raise ValueError(f"unknown TRANSCRIPT_PROVIDER {name!r} (use ytdlp or supadata)")
+    if name == "chain":
+        from tubelore_worker.chain import build_chain, chain_limits  # chain imports pipeline
+
+        return build_chain(supadata_api_key, fetchtranscript_api_key, chain_limits())
+    raise ValueError(f"unknown TRANSCRIPT_PROVIDER {name!r} (use ytdlp, supadata or chain)")

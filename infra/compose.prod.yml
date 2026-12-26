@@ -59,15 +59,21 @@ services:
       retries: 30
 
   # Ingestion loop and daily sync. Lists channels and fetches metadata with yt-dlp (works from
-  # the VM); captions come from Supadata because YouTube blocks them from cloud IPs, capped by
-  # TRANSCRIPT_MONTHLY_LIMIT. Enable with PROFILES=tunnel,worker (docs/06-deploy.md).
+  # the VM); captions come from the provider chain (Supadata, FetchTranscript) because YouTube
+  # blocks them from cloud IPs, each capped by its own monthly limit (ADR-021). With only
+  # SUPADATA_API_KEY set the chain behaves like the former TRANSCRIPT_PROVIDER=supadata.
+  # Enable with PROFILES=tunnel,worker (docs/06-deploy.md).
   worker:
     <<: *python
     command: ["tubelore-worker", "run", "--delay", "5"]
     environment:
       <<: *python-env
-      TRANSCRIPT_PROVIDER: supadata
+      TRANSCRIPT_PROVIDER: chain  # fixed: yt-dlp captions are blocked from the VM (ADR-018)
       TRANSCRIPT_MONTHLY_LIMIT: ${TRANSCRIPT_MONTHLY_LIMIT:-100}
+      SUPADATA_FREE_MONTHLY: ${SUPADATA_FREE_MONTHLY:-${TRANSCRIPT_MONTHLY_LIMIT:-100}}
+      FETCHTRANSCRIPT_FREE_MONTHLY: ${FETCHTRANSCRIPT_FREE_MONTHLY:-100}
+      FETCHTRANSCRIPT_PAID_MONTHLY_LIMIT: ${FETCHTRANSCRIPT_PAID_MONTHLY_LIMIT:-0}
+      INGEST_CONCURRENCY: ${INGEST_CONCURRENCY:-4}
       SYNC_INTERVAL_HOURS: ${SYNC_INTERVAL_HOURS:-24}
       SYNC_CHECK_SECONDS: ${SYNC_CHECK_SECONDS:-600}
     profiles: ["worker"]
