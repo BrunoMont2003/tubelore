@@ -16,7 +16,7 @@ internet -> Caddy (:443) -> gateway (Node, Google sign-in) -> brain (Python) -> 
   ARM and x86 are both fine.
 - Either a domain whose DNS `A` record points to the VM with ports 80/443 open, or a
   [Cloudflare Tunnel](#behind-a-cloudflare-tunnel) (no inbound ports at all).
-- An LLM key (e.g. `GROQ_API_KEY`) and, for fast ingestion, `SUPADATA_API_KEY`.
+- An LLM key (e.g. `GROQ_API_KEY`) and, for fast ingestion, `SUPADATA_API_KEY` and/or `FETCHTRANSCRIPT_API_KEY`.
 
 ## Configure
 
@@ -156,10 +156,16 @@ answers in progress ([ADR-017](04-decisions.md)).
 ## Ingestion worker
 
 The worker indexes new sources and checks every channel and playlist once a day for new
-uploads. It runs on the VM, behind the `worker` compose profile: captions come from
-[Supadata](https://supadata.ai) (`TRANSCRIPT_PROVIDER=supadata` is set by the compose file;
-`SUPADATA_API_KEY` goes in `.env`) because YouTube blocks them from cloud IPs, while listing
-and metadata use yt-dlp, which works from the VM ([ADR-018](04-decisions.md)).
+uploads. It runs on the VM, behind the `worker` compose profile: captions come from a provider
+chain, [Supadata](https://supadata.ai) and [FetchTranscript](https://fetchtranscript.com)
+(the compose file fixes `TRANSCRIPT_PROVIDER=chain`, so the VM never fetches captions with yt-dlp; the API keys go in the env file), because
+YouTube blocks them from cloud IPs, while listing and metadata use yt-dlp, which works from the
+VM ([ADR-018](04-decisions.md), [ADR-021](04-decisions.md)). Nothing here needs a home machine.
+
+The chain spends the free monthly quotas first (Supadata 100, FetchTranscript 100), then paid
+FetchTranscript calls up to a limit you set (default 0 = none). Providers without a key are
+skipped; with only `SUPADATA_API_KEY` it behaves like the old `TRANSCRIPT_PROVIDER=supadata`.
+`TRANSCRIPT_PROVIDER=ytdlp|supadata` still work.
 
 Enable it with the pull deployer: set `PROFILES=tunnel,worker` in `/etc/default/tubelore-deploy`
 and restart the service (or wait for the next timer tick, which re-reads the file):
@@ -170,24 +176,48 @@ sudo systemctl restart tubelore-deploy.service
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRANSCRIPT_MONTHLY_LIMIT` | `100` | Supadata requests per UTC month; `0` disables paid transcripts |
+| `TRANSCRIPT_PROVIDER` | `chain` (fixed in `compose.prod.yml`) | outside the prod compose: `chain`, `supadata` or `ytdlp` |
+| `SUPADATA_API_KEY` | | key of the Supadata account (one account) |
+| `FETCHTRANSCRIPT_API_KEY` | | key of the FetchTranscript account (one account) |
+| `SUPADATA_FREE_MONTHLY` | `TRANSCRIPT_MONTHLY_LIMIT`, else `100` | Supadata requests per UTC month (its free tier) |
+| `FETCHTRANSCRIPT_FREE_MONTHLY` | `100` | FetchTranscript free calls per UTC month |
+| `FETCHTRANSCRIPT_PAID_MONTHLY_LIMIT` | `0` | paid FetchTranscript calls per UTC month, after both free quotas; `0` = never pay |
+| `TRANSCRIPT_MONTHLY_LIMIT` | `100` | with `TRANSCRIPT_PROVIDER=supadata`: requests per UTC month; with `chain`: default of `SUPADATA_FREE_MONTHLY` |
+| `INGEST_CONCURRENCY` | `4` | videos ingested at once with API providers (`--concurrency`); yt-dlp always runs one at a time |
 | `SYNC_INTERVAL_HOURS` | `24` | a source is checked again when its last check is older than this (also read by the gateway) |
 | `SYNC_CHECK_SECONDS` | `600` | how often the worker looks for sources that are due |
 
-Supadata's free tier is 100 requests a month; the limit keeps the worker from going past it.
+Both free tiers are 100 requests a month; the limits keep the worker from going past them.
 Listing a channel is free, only new videos spend a request. Already indexed videos are never
 fetched again.
+
+To pay for more than the free 200 videos a month: create a FetchTranscript account, open its
+billing page and buy credits (pay as you go, US$1 per 1,000 calls, failed calls are free, credits
+last 12 months), put the key in the env file and set the most paid calls you accept per month,
+for example `FETCHTRANSCRIPT_PAID_MONTHLY_LIMIT=500` (about US$0.50). Every call is
+reserved against the counter before it is made and given back only when the provider did not
+bill it (404, 429, 402, 5xx, network error; a 200 is always billed, even with no usable text), so
+the worker never exceeds that number, even with several videos in flight. A 429, or a 402 when
+your credits run out, pauses only that provider (600 s, doubling up to 2 h) while the others keep
+working; the chain waits for the next month only when every quota is spent. When a quota is full
+but another video's call on it is still in flight (and may be given back), the worker waits up to
+5 s and then requeues the video in 30 s (`transcript providers busy, will retry`). Supadata gets one
+call in flight at a time (each 429 costs a credit), FetchTranscript up to `INGEST_CONCURRENCY`,
+and source listings run one at a time.
 
 Check the budget from the VM (pin the deployed image as in "Invite users"):
 
 ```bash
 export TUBELORE_IMAGES=ghcr.io/<owner>/tubelore TUBELORE_TAG=sha-$(git rev-parse HEAD)
 $COMPOSE run --rm worker tubelore-worker budget
-# transcripts this month	<used> / <limit>
+# transcripts supadata	<used> / <limit>
+# transcripts fetchtranscript	<used> / <limit>
+# transcripts fetchtranscript (paid)	<used> / <limit>
 # paused videos	<n>
 ```
 
-When the budget is spent, new videos are not fetched: they stay pending and the Sources panel
+(With `TRANSCRIPT_PROVIDER=supadata` the three lines are the single `transcripts this month`
+line.) When every provider's budget is spent, new videos are not fetched: they stay pending and the Sources panel
 shows how many are waiting for next month's budget. They resume by themselves on the first day
 of the next UTC month. Questions about already indexed videos keep working.
 
@@ -195,12 +225,12 @@ The same command shows the paid-model spend: `llm spend this month $0.42 / $2`.
 
 Run only one worker against the production database. The budget limit is enforced per
 process: a second worker (for example one on a local Mac) shares the monthly `transcript_usage`
-counter but applies its own `TRANSCRIPT_MONTHLY_LIMIT`, so together they can go past the
+counter but applies its own limits, and provider cooldowns are not shared, so together they can go past the
 limit you intended, and two schedulers can queue duplicate jobs for the same source.
 
 A video that fails (for example, the provider keeps answering with an error) is not retried
 automatically, neither by the daily check nor by a manual sync: retrying every day would keep
-spending Supadata requests on it. Once the cause is fixed, requeue the failed videos of a
+spending transcript requests on it. Once the cause is fixed, requeue the failed videos of a
 workspace by hand (pin the image as above):
 
 ```bash
@@ -269,9 +299,10 @@ $COMPOSE run --rm worker tubelore-worker status <WORKSPACE_ID>
 ```
 
 YouTube rate limits cloud IPs more aggressively than home connections. With the VM worker
-([Ingestion worker](#ingestion-worker)) captions come from Supadata; channel listing and video
-metadata still go through yt-dlp, so if the worker logs `429` cooldowns, run the worker from a
-home machine instead (same image, `DATABASE_URL` pointing at the VM through an SSH tunnel).
+([Ingestion worker](#ingestion-worker)) captions come from the provider chain; channel listing
+and video metadata still go through yt-dlp, so if the worker logs `429` cooldowns while listing,
+wait for the cooldown (or, as a last resort, run a worker from a home machine: same image,
+`DATABASE_URL` pointing at the VM through an SSH tunnel; production does not depend on it).
 
 ## Update and back up
 
