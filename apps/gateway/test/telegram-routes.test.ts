@@ -3,7 +3,7 @@ import { createApp, type AppDeps } from "../src/app.js";
 import type { AuthGateway, AuthUser } from "../src/auth.js";
 import type { BrainClient } from "../src/brain/client.js";
 import type { WorkspaceRepository } from "../src/repository.js";
-import { NOW, quotaDeps } from "./fakes.js";
+import { NOW, noManagement, quotaDeps } from "./fakes.js";
 import { fakeTelegramRepo, sha256 } from "./telegram-fakes.js";
 
 const TRUSTED = "https://app.example.com";
@@ -23,6 +23,7 @@ const repo: WorkspaceRepository = {
   },
   addSource: async () => null,
   removeSource: async () => true,
+  ...noManagement,
 };
 const brain = { answer: vi.fn(), checkKey: vi.fn() } as unknown as BrainClient;
 

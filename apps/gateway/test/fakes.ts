@@ -1,11 +1,26 @@
 import { vi } from "vitest";
 import type { BrainClient } from "../src/brain/client.js";
 import { createKeyCipher } from "../src/crypto.js";
+import type { WorkspaceRepository } from "../src/repository.js";
 import type { ApiKeyInput, StoredApiKey, UsageRepository } from "../src/usage.js";
 
 export const HEX_KEY = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 export const NOW = new Date("2026-12-17T10:30:00.000Z");
 export const DAY = "2026-12-17";
+
+/** Management methods of WorkspaceRepository for tests that never reach them: everything is "not found". */
+export const noManagement: Pick<
+  WorkspaceRepository,
+  "renameWorkspace" | "deleteWorkspace" | "setSourceSync" | "syncSourceNow" | "moveSource" | "retryVideo" | "setVideoExcluded"
+> = {
+  renameWorkspace: async () => null,
+  deleteWorkspace: async () => false,
+  setSourceSync: async () => null,
+  syncSourceNow: async () => null,
+  moveSource: async () => ({ status: "source_not_found" }),
+  retryVideo: async () => "not_found",
+  setVideoExcluded: async () => false,
+};
 
 export interface FakeUsage extends UsageRepository {
   counts: Map<string, number>;

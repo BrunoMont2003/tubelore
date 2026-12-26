@@ -242,6 +242,7 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
         published_at: "2026-03-01T00:00:00.000Z",
         duration_s: 100,
         state: "indexed",
+        excluded: false,
         source_ids: [channel, playlist],
         url: "https://www.youtube.com/watch?v=repodbtestlib01",
       });
@@ -264,14 +265,14 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
       expect([state("02"), state("03"), state("04"), state("05"), state("06"), state("07")]).toEqual([
         "pending", "pending", "pending", "no_captions", "failed", "indexed",
       ]);
-      expect(page!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1 });
+      expect(page!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1, excluded: 0 });
     });
 
     it("filters by state; counts and the other states ignore the state filter", async () => {
       const pending = await repo.listVideos(a, ws, { ...PAGE, state: "pending" });
       expect(names(pending)).toEqual(["04", "02", "03"]);
       expect(pending!.total).toBe(3);
-      expect(pending!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1 });
+      expect(pending!.counts).toEqual({ all: 7, indexed: 2, pending: 3, no_captions: 1, failed: 1, excluded: 0 });
       const failed = await repo.listVideos(a, ws, { ...PAGE, state: "failed" });
       expect(names(failed)).toEqual(["06"]);
       expect(failed!.total).toBe(1);
@@ -281,7 +282,7 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
       const page = await repo.listVideos(a, ws, { ...PAGE, source: playlist });
       expect(names(page)).toEqual(["01", "05", "06"]);
       expect(page!.total).toBe(3);
-      expect(page!.counts).toEqual({ all: 3, indexed: 1, pending: 0, no_captions: 1, failed: 1 });
+      expect(page!.counts).toEqual({ all: 3, indexed: 1, pending: 0, no_captions: 1, failed: 1, excluded: 0 });
       const none = await repo.listVideos(a, ws, { ...PAGE, source: playlist, state: "pending" });
       expect(none!.videos).toEqual([]);
       expect(none!.total).toBe(0);
@@ -304,7 +305,7 @@ describe.skipIf(!url)("owner-scoped repository on the real schema", () => {
     it("matches q on the title case-insensitively and applies it to the counts", async () => {
       const page = await repo.listVideos(a, ws, { ...PAGE, q: "ALPH" });
       expect(names(page)).toEqual(["01"]);
-      expect(page!.counts).toEqual({ all: 1, indexed: 1, pending: 0, no_captions: 0, failed: 0 });
+      expect(page!.counts).toEqual({ all: 1, indexed: 1, pending: 0, no_captions: 0, failed: 0, excluded: 0 });
       const withState = await repo.listVideos(a, ws, { ...PAGE, q: "a", state: "failed" });
       expect(names(withState)).toEqual(["06"]);
       expect(withState!.counts.all).toBe(4);

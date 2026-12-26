@@ -10,7 +10,7 @@ import { byokUnavailable, listProviders, parseApiKeyInput } from "./byok.js";
 import type { KeyCipher } from "./crypto.js";
 import { authenticate, type AuthEnv } from "./middleware/auth.js";
 import { parseMessagesBody } from "./messages.js";
-import type { VideoQuery, VideoState, WorkspaceRepository } from "./repository.js";
+import type { VideoFilter, VideoQuery, WorkspaceRepository } from "./repository.js";
 import type { UsageRepository } from "./usage.js";
 import { newLinkToken, hashLinkToken, type TelegramService } from "./telegram/service.js";
 import type { TelegramRepository } from "./telegram/repository.js";
@@ -43,13 +43,26 @@ export interface AppDeps {
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const MAX_NAME_CHARS = 80;
 const MAX_VIDEO_QUERY_CHARS = 200;
-const VIDEO_STATES: readonly VideoState[] = ["indexed", "pending", "no_captions", "failed"];
+const VIDEO_STATES: readonly VideoFilter[] = ["indexed", "pending", "no_captions", "failed", "excluded"];
 const DEFAULT_VIDEO_LIMIT = 50;
 const MAX_VIDEO_LIMIT = 100;
 const LINK_TOKEN_TTL_MS = 10 * 60_000;
 const telegramUnavailable = { error: "telegram_unavailable", message: "Telegram is not enabled on this server" };
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const notFound = { error: "workspace_not_found", message: "Workspace not found" };
+const sourceNotFound = { error: "source_not_found", message: "Source not found" };
+const videoNotFound = { error: "video_not_found", message: "Video not found" };
+
+/** The JSON object body of a request, or the 400 answer to send back. */
+async function readBody(req: { json(): Promise<unknown> }): Promise<{ ok: true; body: Record<string, unknown> | null } | { ok: false }> {
+  try {
+    const raw = await req.json();
+    return { ok: true, body: typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null };
+  } catch {
+    return { ok: false };
+  }
+}
+const invalidJson = { error: "invalid_request", message: "body must be valid JSON" };
 
 function parseName(input: unknown): { ok: true; name: string } | { ok: false; message: string } {
   const name = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as { name?: unknown }).name : undefined;
@@ -64,10 +77,10 @@ function parseName(input: unknown): { ok: true; name: string } | { ok: false; me
 function parseVideoQuery(query: Record<string, string>): { ok: true; query: VideoQuery } | { ok: false; message: string } {
   const result: VideoQuery = { limit: DEFAULT_VIDEO_LIMIT, offset: 0 };
   if (query.state !== undefined) {
-    if (!VIDEO_STATES.includes(query.state as VideoState)) {
+    if (!VIDEO_STATES.includes(query.state as VideoFilter)) {
       return { ok: false, message: `state must be one of: ${VIDEO_STATES.join(", ")}` };
     }
-    result.state = query.state as VideoState;
+    result.state = query.state as VideoFilter;
   }
   const q = query.q?.trim();
   if (q !== undefined && q.length > MAX_VIDEO_QUERY_CHARS) {
@@ -235,6 +248,21 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     return c.json(await repo.createWorkspace(c.var.user.id, parsed.name), 201);
   });
 
+  v1.patch("/workspaces/:id", async (c) => {
+    const read = await readBody(c.req);
+    if (!read.ok) return c.json(invalidJson, 400);
+    const parsed = parseName(read.body);
+    if (!parsed.ok) return c.json({ error: "invalid_request", message: parsed.message }, 400);
+    const renamed = await repo.renameWorkspace(c.var.user.id, c.req.param("id"), parsed.name);
+    if (!renamed) return c.json(notFound, 404);
+    return c.json(renamed);
+  });
+
+  v1.delete("/workspaces/:id", async (c) => {
+    if (!(await repo.deleteWorkspace(c.var.user.id, c.req.param("id")))) return c.json(notFound, 404);
+    return c.body(null, 204);
+  });
+
   v1.get("/workspaces/:id/sources", async (c) => {
     const workspaceId = c.req.param("id");
     if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
@@ -274,9 +302,69 @@ export function createApp({ auth, repo, brain, usage, dailyLimit, cipher, now = 
     const workspaceId = c.req.param("id");
     if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
     if (!(await repo.removeSource(c.var.user.id, workspaceId, c.req.param("sourceId")))) {
-      return c.json({ error: "source_not_found", message: "Source not found" }, 404);
+      return c.json(sourceNotFound, 404);
     }
     return c.body(null, 204);
+  });
+
+  v1.patch("/workspaces/:id/sources/:sourceId", async (c) => {
+    const read = await readBody(c.req);
+    if (!read.ok) return c.json(invalidJson, 400);
+    const enabled = read.body?.sync_enabled;
+    if (typeof enabled !== "boolean") return c.json({ error: "invalid_request", message: "sync_enabled must be a boolean" }, 400);
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const source = await repo.setSourceSync(c.var.user.id, workspaceId, c.req.param("sourceId"), enabled);
+    if (!source) return c.json(sourceNotFound, 404);
+    return c.json(source);
+  });
+
+  v1.post("/workspaces/:id/sources/:sourceId/sync", async (c) => {
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const result = await repo.syncSourceNow(c.var.user.id, workspaceId, c.req.param("sourceId"));
+    if (!result) return c.json(sourceNotFound, 404);
+    return c.json(result, result.queued ? 202 : 200);
+  });
+
+  v1.post("/workspaces/:id/sources/:sourceId/move", async (c) => {
+    const read = await readBody(c.req);
+    if (!read.ok) return c.json(invalidJson, 400);
+    const target = read.body?.workspace_id;
+    if (typeof target !== "string") return c.json({ error: "invalid_request", message: "workspace_id must be a string" }, 400);
+    const workspaceId = c.req.param("id");
+    if (target === workspaceId) {
+      return c.json({ error: "invalid_request", message: "The source is already in this workspace" }, 400);
+    }
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const moved = await repo.moveSource(c.var.user.id, workspaceId, c.req.param("sourceId"), target);
+    if (moved.status === "source_not_found") return c.json(sourceNotFound, 404);
+    if (moved.status === "target_not_found") return c.json(notFound, 404);
+    if (moved.status === "conflict") {
+      return c.json({ error: "source_exists", message: "The target workspace already has this source" }, 409);
+    }
+    return c.json(moved.source);
+  });
+
+  v1.post("/workspaces/:id/videos/:videoId/retry", async (c) => {
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const result = await repo.retryVideo(c.var.user.id, workspaceId, c.req.param("videoId"));
+    if (result === "not_found") return c.json(videoNotFound, 404);
+    if (result === "not_failed") return c.json({ error: "video_not_failed", message: "Only failed videos can be retried" }, 409);
+    return c.json({ queued: true }, 202);
+  });
+
+  v1.patch("/workspaces/:id/videos/:videoId", async (c) => {
+    const read = await readBody(c.req);
+    if (!read.ok) return c.json(invalidJson, 400);
+    const excluded = read.body?.excluded;
+    if (typeof excluded !== "boolean") return c.json({ error: "invalid_request", message: "excluded must be a boolean" }, 400);
+    const workspaceId = c.req.param("id");
+    if (!(await repo.workspaceExists(c.var.user.id, workspaceId))) return c.json(notFound, 404);
+    const videoId = c.req.param("videoId");
+    if (!(await repo.setVideoExcluded(c.var.user.id, workspaceId, videoId, excluded))) return c.json(videoNotFound, 404);
+    return c.json({ id: videoId, excluded });
   });
 
   v1.post("/workspaces/:id/messages", async (c) => {
