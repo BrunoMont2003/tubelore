@@ -20,7 +20,7 @@ graph LR
     CIT[Citation verifier]
   end
 
-  subgraph Worker["Ingestion worker — Python<br/>runs on a residential IP"]
+  subgraph Worker["Ingestion worker — Python<br/>runs on the VM"]
     ING[list videos → captions → strip ads → chunk → embed]
   end
 
@@ -93,15 +93,22 @@ so jobs are idempotent and resumable.
 
 **Where the worker runs:** YouTube blocks caption requests from cloud provider IPs, but
 listing and metadata through yt-dlp work from the VM. In production the worker runs on the VM
-and gets captions from Supadata (ADR-018); the original home-machine setup (ADR-006) still
-works because the worker *pulls* jobs from Postgres (`SELECT ... FOR UPDATE SKIP LOCKED`).
+and gets captions from a provider chain (Supadata, FetchTranscript; ADR-018, ADR-021), so
+indexing never depends on a home machine. A home-machine worker (ADR-006) still works because
+workers *pull* jobs from Postgres (`SELECT ... FOR UPDATE SKIP LOCKED`).
+
+**Speed:** with an API provider the worker ingests `INGEST_CONCURRENCY` videos at once (default
+4), one thread and one DB connection each, with no politeness delay; the 5 s delay stays only on
+the yt-dlp path. Chunks are inserted in one batch per video. Embedding is local (ADR-015) and
+serialized behind a lock: it is the next bottleneck.
 
 **Scheduler and budget:** `tubelore-worker run` also enqueues `sync_source` jobs for sources
 whose `last_synced_at` is older than `SYNC_INTERVAL_HOURS`, checking every `SYNC_CHECK_SECONDS`
-(deduped against queued or running jobs). Each Supadata request first reserves one unit in
-`transcript_usage` for the current UTC month, only while under `TRANSCRIPT_MONTHLY_LIMIT`; when
-the budget is spent the `ingest_video` job is requeued for the next month and the video stays
-`pending`. yt-dlp is never counted.
+(deduped against queued or running jobs). With `TRANSCRIPT_PROVIDER=chain` each call first
+reserves one unit of the first provider slot with budget left (`supadata`, `fetchtranscript`,
+then `fetchtranscript-paid`, whose limit defaults to 0) in `transcript_usage` for the current
+UTC month; a 429 cools down only that provider. When every slot is spent the `ingest_video`
+job is requeued for the next month and the video stays `pending`. yt-dlp is never counted.
 
 ## Query pipeline (brain)
 
@@ -166,7 +173,7 @@ link_tokens(token_hash PK, user_id, provider[telegram], expires_at) -- SHA-256 o
 api_keys(user_id, provider, model, encrypted_key, key_hint)     -- BYOK
 daily_usage(user_id, day, messages)                             -- questions per UTC day
 user_limits(user_id, daily_messages, max_videos)                -- NULL = env default
-transcript_usage(month, provider, requests)                     -- paid transcript requests per UTC month
+transcript_usage(month, provider, requests)                     -- transcript requests per UTC month and slot
 jobs(...)                                                       -- Postgres queue
 ```
 

@@ -46,7 +46,8 @@ Market research, product scope, architecture, decisions.
 | Postgres + Auth (Supabase free) | $0 |
 | Web (Cloudflare Pages) | $0 |
 | Gateway + brain VM (Oracle Always Free / Hetzner fallback) | $0 / ~$5 |
-| Ingestion worker (home machine) | $0 (electricity) |
+| Ingestion worker (VM) | $0 |
+| Transcripts (Supadata + FetchTranscript free quotas; optional paid FetchTranscript) | $0 (≈ $1 per 1,000 videos beyond 200/month) |
 | LLM + embeddings (free/cheap tiers, quotas, BYOK) | $0–3 |
 | Langfuse (free tier) | $0 |
 | Domain | ~$1 (≈$12/year) |

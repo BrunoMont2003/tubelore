@@ -225,3 +225,45 @@ Format: decision, why, alternatives rejected, cost impact. Status: accepted unle
   deep answer is shorter and may miss passages.
 - **Rejected:** deep always on OpenAI (the owner pays for every deep question); deep only with
   own keys (no deep for most users); Groq's paid tier (cost grows with usage, no cap).
+
+## ADR-021: Transcript provider chain with per-provider monthly budgets, concurrent ingest
+
+- **Context:** the owner wants many more sources without depending on their machine, fast, and
+  paying as little as possible (free monthly quotas first, then the cheapest paid provider).
+  ADR-018 had one provider (Supadata, 100 free/month) and a sequential loop with a 5 s delay
+  per video and one INSERT per chunk.
+- **Decision:** `TRANSCRIPT_PROVIDER=chain` spends, in order: Supadata's free quota
+  (`SUPADATA_FREE_MONTHLY`, default 100), FetchTranscript's free quota
+  (`FETCHTRANSCRIPT_FREE_MONTHLY`, 100) and then paid FetchTranscript calls, up to
+  `FETCHTRANSCRIPT_PAID_MONTHLY_LIMIT` (default **0**: nothing is bought unless the owner raises
+  it). Providers without an API key are skipped. Each slot has its own counter in
+  `transcript_usage` (`supadata`, `fetchtranscript`, `fetchtranscript-paid`), reserved
+  atomically before the call. A call that FetchTranscript does not bill (404, 402, 429, 5xx, network error) gives its
+  unit back; a 200 is always billed, even with only noise, and Supadata's counter keeps every
+  request, as before. While another thread holds a refundable reservation on a full slot, a job
+  waits for it to settle (up to 5 s; then it is requeued in 30 s with
+  `last_error = "transcript providers busy, will retry"`) instead of being parked for next month,
+  so the paid limit is never exceeded and free quota is never wasted. A 429 (or 402, out of credits)
+  puts only that provider in cooldown (600 s, doubling, capped at 7200 s) and the chain tries the
+  next slot. Supadata has at most 1 call in flight (each 429 costs a credit), FetchTranscript up
+  to `INGEST_CONCURRENCY`, and `sync_source` listings run one at a time across threads. If every slot is exhausted the job waits for next month with
+  `last_error = "monthly transcript budget reached"` (the gateway counts it as
+  `videos_waiting_budget`); if the rest are only cooling down, the job is requeued for a
+  cooldown. `ytdlp` and `supadata` keep working unchanged; the prod compose file fixes
+  `TRANSCRIPT_PROVIDER: chain` (not overridable, so the VM never fetches captions with yt-dlp), which with only `SUPADATA_API_KEY` set behaves like `supadata`. API providers ingest
+  `INGEST_CONCURRENCY` (default 4) videos at once, one thread and connection each, claiming with
+  `FOR UPDATE SKIP LOCKED`; the politeness delay stays only on the yt-dlp path, and chunks go in
+  with one batched insert.
+- **Why:** both services give a recurring free tier without a card, so 200 videos/month cost
+  nothing; beyond that FetchTranscript is US$1 per 1,000 calls with failed calls free. A user's
+  300-video cap costs about US$0.30 at that price.
+- **Consequence:** cooldowns are in memory, so they only coordinate the threads of one process
+  (run one worker, as before); a restart forgets them. The embedding model (ADR-015) is shared
+  and serialized, so concurrency mostly hides network latency, not embedding time; if embedding
+  becomes the limit, the next step is a bigger CPU, not a different model. The FetchTranscript
+  response format was checked against its published OpenAPI (`segments[{text,start,duration}]`,
+  404 not found, 402 no credits, 429 retry later) but not with real credits.
+- **Rejected:** a browser extension that uploads the user's own transcripts (weeks of work,
+  fragile against YouTube, and client-supplied transcripts would have to be kept out of the
+  shared `videos` table; the paid path costs cents); farming several free accounts per provider
+  (one account each); raising only Supadata's limit (it is the pricier provider).
