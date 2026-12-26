@@ -15,6 +15,10 @@ c.video_id in (
   from source_videos sv join sources s on s.id = sv.source_id
   where s.workspace_id = %(workspace_id)s
 )
+and not exists (
+  select 1 from workspace_excluded_videos x
+  where x.workspace_id = %(workspace_id)s and x.video_id = c.video_id
+)
 """
 
 _COLUMNS = """
