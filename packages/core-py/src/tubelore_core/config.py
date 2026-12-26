@@ -53,9 +53,11 @@ class Settings(BaseSettings):
     llm_max_tokens: int | None = Field(default=DEFAULT_LLM_MAX_TOKENS, ge=0)
     embedding_model: str = "google/embeddinggemma-300m"
     embedding_dim: int = 768
-    # Transcript source for ingestion: "ytdlp" (free, IP rate limited) or "supadata" (hosted API).
+    # Transcript source for ingestion: "ytdlp" (free, IP rate limited), "supadata" (hosted API)
+    # or "chain" (every provider with a key, free monthly quotas first, then the paid one).
     transcript_provider: str = "ytdlp"
     supadata_api_key: SecretStr = SecretStr("")
+    fetchtranscript_api_key: SecretStr = SecretStr("")
     brain_url: str = "http://localhost:8001"
     brain_internal_token: SecretStr = SecretStr("change-me")
 

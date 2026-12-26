@@ -1,6 +1,10 @@
+import functools
 import logging
+import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import psycopg
@@ -12,6 +16,7 @@ from tubelore_worker.pipeline import (
     SYNC_SOURCE,
     BudgetExhausted,
     Deps,
+    ProvidersBusy,
     _enqueue_unique,
     ingest_video,
     next_month_start,
@@ -82,6 +87,9 @@ def claim_next(conn: psycopg.Connection, kinds: list[str]) -> queue.Job | None:
     return queue.claim(conn, others) if others else None
 
 
+BUSY_RETRY_S = 30.0
+
+
 def requeue(
     conn: psycopg.Connection,
     job_id: int,
@@ -137,6 +145,21 @@ def cooldown_s(cfg, consecutive: int) -> float:
     return min(cfg.cooldown_cap_s, cfg.cooldown_start_s * cfg.cooldown_factor ** (consecutive - 1))
 
 
+@dataclass
+class _Shared:
+    """Counters the job loops of one `run_jobs` call share (guarded by `lock`)."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    sync_lock: threading.Lock = field(
+        default_factory=threading.Lock
+    )  # one source listing at a time
+    stop: threading.Event = field(default_factory=threading.Event)
+    started: int = 0
+    consecutive: int = 0
+    cooldowns: int = 0
+    next_check: float = 0.0
+
+
 def run_jobs(
     conn: psycopg.Connection,
     deps: Deps,
@@ -149,53 +172,134 @@ def run_jobs(
     sync_check_s: float | None = None,
     sync_interval_h: int = 24,
     clock: Callable[[], float] = time.monotonic,
+    concurrency: int = 1,
+    connect_factory: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None,
 ) -> int:
     """Claim and run jobs; returns how many were processed (successfully or not).
 
-    A RateLimitedError requeues the job without using an attempt and pauses the whole
-    runner (exponential cooldown, reset by the next success). When `max_cooldowns`
-    cooldowns were already taken, raises MaxCooldownsReached instead of pausing again.
+    A RateLimitedError requeues the job without using an attempt and pauses the loop that hit
+    it (exponential cooldown, reset by the next success). When `max_cooldowns` cooldowns were
+    already taken, raises MaxCooldownsReached instead of pausing again.
+
+    With `concurrency` > 1 and a `connect_factory`, that many loops run in threads, each on
+    its own connection (the first uses `conn`); claiming stays `FOR UPDATE SKIP LOCKED`, so no
+    job runs twice. Use it only for API transcript providers: yt-dlp needs the politeness delay.
     """
+    shared = _Shared(next_check=clock())
+    loop = functools.partial(
+        _job_loop,
+        deps=deps,
+        shared=shared,
+        once=once,
+        max_jobs=max_jobs,
+        kinds=kinds or DEFAULT_KINDS,
+        poll_s=poll_s,
+        max_cooldowns=max_cooldowns,
+        sync_check_s=sync_check_s,
+        sync_interval_h=sync_interval_h,
+        clock=clock,
+    )
+    if concurrency <= 1 or connect_factory is None:
+        loop(conn)
+        return shared.started
+    errors: list[BaseException] = []
+
+    def thread_main(index: int) -> None:
+        try:
+            if index == 0:
+                loop(conn)
+            else:
+                with connect_factory() as own:
+                    loop(own)
+        except BaseException as e:  # surfaced after the others stop
+            errors.append(e)
+            shared.stop.set()
+
+    threads = [
+        threading.Thread(target=thread_main, args=(i,), name=f"ingest-{i}")
+        for i in range(concurrency)
+    ]
+    for t in threads:
+        t.start()
+    try:
+        for t in threads:
+            t.join()
+    except KeyboardInterrupt:
+        shared.stop.set()
+        raise
+    if errors:
+        raise errors[0]
+    return shared.started
+
+
+def _job_loop(
+    conn: psycopg.Connection,
+    *,
+    deps: Deps,
+    shared: _Shared,
+    once: bool,
+    max_jobs: int | None,
+    kinds: list[str],
+    poll_s: float,
+    max_cooldowns: int | None,
+    sync_check_s: float | None,
+    sync_interval_h: int,
+    clock: Callable[[], float],
+) -> None:
     cfg = deps.config
-    processed = 0
-    consecutive = 0
-    cooldowns = 0
-    next_check = clock()
-    while max_jobs is None or processed < max_jobs:
-        if sync_check_s is not None and clock() >= next_check:
-            next_check = clock() + sync_check_s
-            if SYNC_SOURCE in (kinds or DEFAULT_KINDS):
-                due = enqueue_due_syncs(conn, deps.now(), sync_interval_h)
-                if due:
-                    log.info("queued %d due source sync(s)", due)
-        job = claim_next(conn, kinds or DEFAULT_KINDS)
+    while not shared.stop.is_set():
+        with shared.lock:
+            if max_jobs is not None and shared.started >= max_jobs:
+                return
+            shared.started += 1  # reserve a slot before claiming so max_jobs is never exceeded
+            due_check = sync_check_s is not None and clock() >= shared.next_check
+            if due_check:
+                shared.next_check = clock() + sync_check_s
+        if due_check and SYNC_SOURCE in kinds:
+            due = enqueue_due_syncs(conn, deps.now(), sync_interval_h)
+            if due:
+                log.info("queued %d due source sync(s)", due)
+        job = claim_next(conn, kinds)
         if job is None:
+            with shared.lock:
+                shared.started -= 1
             if once:
-                break
+                return
             deps.sleep(poll_s)
             continue
-        processed += 1
         try:
-            _handle(conn, deps, job)
+            if job.kind == SYNC_SOURCE:  # YouTube listings: serial, they have no politeness delay
+                with shared.sync_lock:
+                    _handle(conn, deps, job)
+            else:
+                _handle(conn, deps, job)
             queue.complete(conn, job.id)
-            consecutive = 0
+            with shared.lock:
+                shared.consecutive = 0
         except BudgetExhausted:
             resume = next_month_start(deps.now())
             requeue(conn, job.id, error=BUDGET_PAUSED_ERROR, run_at=resume)
             log.warning(
                 "job %s paused until %s: %s", job.id, resume.isoformat(), BUDGET_PAUSED_ERROR
             )
+        except ProvidersBusy as e:  # no spent month, no 429: back off briefly, no cooldown
+            requeue(conn, job.id, BUSY_RETRY_S, str(e))
         except RateLimitedError as e:
             requeue(conn, job.id, 0, str(e))
-            if max_cooldowns is not None and cooldowns >= max_cooldowns:
-                log.error("rate limited again after %d cooldown(s); giving up", cooldowns)
-                raise MaxCooldownsReached(processed, cooldowns) from e
-            consecutive += 1
-            cooldowns += 1
+            with shared.lock:
+                if max_cooldowns is not None and shared.cooldowns >= max_cooldowns:
+                    log.error(
+                        "rate limited again after %d cooldown(s); giving up", shared.cooldowns
+                    )
+                    shared.stop.set()
+                    raise MaxCooldownsReached(shared.started, shared.cooldowns) from e
+                shared.consecutive += 1
+                shared.cooldowns += 1
+                consecutive = shared.consecutive
             pause = cooldown_s(cfg, consecutive)
             resume = datetime.now(UTC) + timedelta(seconds=pause)
             log.warning(
-                "rate limited by YouTube (429): cooling down %.0f s, resuming at %s",
+                "rate limited (429): cooling down %.0f s, resuming at %s",
                 pause,
                 resume.isoformat(timespec="seconds"),
             )
@@ -204,4 +308,3 @@ def run_jobs(
             log.exception("job %s (%s) failed", job.id, job.kind)
             retry_in = cfg.retry_base_s * 2 ** (job.attempts - 1)
             queue.fail(conn, job.id, str(e), retry_in, cfg.max_attempts)
-    return processed

@@ -221,7 +221,7 @@ def test_worker_restarts_and_keeps_command():
 def test_worker_uses_supadata_with_budget_and_sync_defaults():
     env = {k: v for k, v in ENV.items() if k not in SYNC_ENV}
     worker = config("--profile", "worker", env=env)["worker"]["environment"]
-    assert worker["TRANSCRIPT_PROVIDER"] == "supadata"
+    assert worker["TRANSCRIPT_PROVIDER"] == "chain"
     assert worker["TRANSCRIPT_MONTHLY_LIMIT"] == "100"
     assert worker["SYNC_INTERVAL_HOURS"] == "24"
     assert worker["SYNC_CHECK_SECONDS"] == "600"
@@ -240,7 +240,7 @@ def test_worker_budget_and_sync_env_can_be_overridden():
     assert worker["TRANSCRIPT_MONTHLY_LIMIT"] == "0"
     assert worker["SYNC_INTERVAL_HOURS"] == "12"
     assert worker["SYNC_CHECK_SECONDS"] == "60"
-    assert worker["TRANSCRIPT_PROVIDER"] == "supadata"
+    assert worker["TRANSCRIPT_PROVIDER"] == "chain"
 
 
 @needs_compose

@@ -3,10 +3,11 @@
 import logging
 import os
 import random
+import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,6 +44,7 @@ DEFAULT_MAX_VIDEOS_PER_USER = 300
 DEFAULT_DAILY_MESSAGES = 20
 UNLIMITED = 2147483647  # int4 max, stored in user_limits to mean "no limit"
 DEFAULT_TRANSCRIPT_MONTHLY_LIMIT = 100
+DEFAULT_INGEST_CONCURRENCY = 4  # videos in flight with API transcript providers
 DEFAULT_SYNC_INTERVAL_HOURS = 24
 DEFAULT_SYNC_CHECK_SECONDS = 600
 BUDGET_PAUSED_ERROR = "monthly transcript budget reached"
@@ -106,6 +108,10 @@ class BudgetExhausted(Exception):
     """This month's paid-transcript budget is spent; the job waits for the next month."""
 
 
+class ProvidersBusy(Exception):
+    """Quota looked full only because other threads hold reservations: retry shortly."""
+
+
 @dataclass
 class Deps:
     lister: VideoLister
@@ -118,6 +124,8 @@ class Deps:
     transcripts: Any = None  # TranscriptProvider; None = download YouTube's track via yt-dlp
     oembed: Any = None  # OEmbedClient for the original title when the provider skips yt-dlp
     now: Callable[[], datetime] = lambda: datetime.now(UTC)  # injectable for tests
+    # One local model shared by the ingest threads: CPU-bound, so calls take turns
+    embed_lock: Any = field(default_factory=threading.Lock)
 
     def polite_sleep(self) -> None:
         """Sleep the configured request delay with random jitter (no-op when disabled)."""
@@ -158,6 +166,15 @@ def reserve_transcript(conn: psycopg.Connection, provider: str, limit: int, now:
         {"month": _month_start(now).date(), "provider": provider, "limit": limit},
     ).fetchone()
     return row is not None
+
+
+def release_transcript(conn: psycopg.Connection, provider: str, now: datetime) -> None:
+    """Give back a unit reserved for a call the provider did not bill."""
+    conn.execute(
+        "update transcript_usage set requests = requests - 1 "
+        "where month = %s and provider = %s and requests > 0",
+        (_month_start(now).date(), provider),
+    )
 
 
 def transcripts_used(conn: psycopg.Connection, provider: str, now: datetime) -> int:
@@ -531,12 +548,15 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
     youtube_id = row[0]
     provider = deps.transcripts or YtDlpTranscripts(deps.fetcher, deps.polite_sleep)
     paid = bool(getattr(provider, "paid", False))
+    budgeted = bool(getattr(provider, "budgeted", False))  # a chain with per-provider budgets
     limit = cfg.transcript_monthly_limit
-    if paid and transcripts_used(conn, provider.name, deps.now()) >= limit:
+    if budgeted:
+        provider.check(conn, deps.now())  # BudgetExhausted / RateLimitedError, before any request
+    elif paid and transcripts_used(conn, provider.name, deps.now()) >= limit:
         raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # before any request, paid or not
-    deps.polite_sleep()
 
     if getattr(provider, "needs_info", True):
+        deps.polite_sleep()  # politeness toward YouTube only; API providers have no such need
         info = deps.fetcher.fetch_info(youtube_id)
     else:
         info = _info_without_ytdlp(conn, deps, video_id, youtube_id)
@@ -557,9 +577,12 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         ),
     )
 
-    if paid and not reserve_transcript(conn, provider.name, limit, deps.now()):
-        raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # another worker took the last unit
-    transcript = provider.fetch(info)
+    if budgeted:
+        transcript = provider.fetch_budgeted(conn, info, deps.now())
+    else:
+        if paid and not reserve_transcript(conn, provider.name, limit, deps.now()):
+            raise BudgetExhausted(BUDGET_PAUSED_ERROR)  # another worker took the last unit
+        transcript = provider.fetch(info)
     if transcript is not None and transcript.segments and not getattr(provider, "needs_info", True):
         _store_transcript_facts(conn, video_id, transcript)
     if transcript is None or not transcript.segments:
@@ -584,26 +607,31 @@ def _ingest(conn: psycopg.Connection, deps: Deps, video_id: str) -> None:
         overlap_s=cfg.chunk_overlap_s,
     )
     vectors: list[list[float]] = []
-    for i in range(0, len(chunks), cfg.embed_batch):
-        batch = chunks[i : i + cfg.embed_batch]
-        vectors.extend(deps.embedder.embed_documents([c.text for c in batch]))
+    with deps.embed_lock:
+        for i in range(0, len(chunks), cfg.embed_batch):
+            batch = chunks[i : i + cfg.embed_batch]
+            vectors.extend(deps.embedder.embed_documents([c.text for c in batch]))
 
     with conn.transaction():
         conn.execute("delete from chunks where video_id = %s", (video_id,))
-        for c, vec in zip(chunks, vectors, strict=True):
-            conn.execute(
+        rows = [
+            (
+                video_id,
+                c.ord,
+                c.start_s,
+                c.end_s,
+                c.text,
+                Jsonb([{"start": s.start, "end": s.end, "text": s.text} for s in c.segments]),
+                c.language,
+                np.asarray(vec, dtype=np.float32),
+            )
+            for c, vec in zip(chunks, vectors, strict=True)
+        ]
+        with conn.cursor() as cur:  # one batched round trip instead of a statement per chunk
+            cur.executemany(
                 "insert into chunks (video_id, ord, start_s, end_s, text, segments, language, "
                 "embedding) values (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (
-                    video_id,
-                    c.ord,
-                    c.start_s,
-                    c.end_s,
-                    c.text,
-                    Jsonb([{"start": s.start, "end": s.end, "text": s.text} for s in c.segments]),
-                    c.language,
-                    np.asarray(vec, dtype=np.float32),
-                ),
+                rows,
             )
         _set_state(conn, video_id, VideoState.INDEXED)
 
