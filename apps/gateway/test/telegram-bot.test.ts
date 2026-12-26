@@ -6,7 +6,7 @@ import type { AuthGateway, AuthUser } from "../src/auth.js";
 import { BrainUnavailableError } from "../src/brain/client.js";
 import type { WorkspaceRepository } from "../src/repository.js";
 import { createTelegramService } from "../src/telegram/service.js";
-import { NOW, quotaDeps } from "./fakes.js";
+import { NOW, noManagement, quotaDeps } from "./fakes.js";
 import {
   FakeClock,
   callbackUpdate,
@@ -50,6 +50,7 @@ const workspaceRepo = (workspaces = [{ id: WS1, name: "Demo", videos_indexed: 0 
   },
   addSource: async () => null,
   removeSource: async () => true,
+  ...noManagement,
 });
 
 const signedIn: AuthGateway = { handler: async () => new Response(null, { status: 404 }), getUser: async () => USER };

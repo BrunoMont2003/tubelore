@@ -15,6 +15,7 @@ const SOURCES: SourceProgress[] = [
     kind: "channel",
     youtube_ref: "@JMZunzu",
     title: "Jose Manuel Zunzunegui",
+    sync_enabled: true,
     last_synced_at: "2026-12-13T16:00:00.000Z",
     videos_total: 10,
     videos_indexed: 6,
@@ -29,6 +30,8 @@ const SOURCES: SourceProgress[] = [
 
 const USER: AuthUser = { id: "22222222-2222-4222-8222-222222222222", email: "ana@example.com", name: "Ana" };
 const OTHER_WS = "44444444-4444-4444-8444-444444444444";
+const CLASH_WS = "66666666-6666-4666-8666-666666666666";
+const FAILED_VIDEO = "88888888-8888-4888-8888-888888888888";
 
 const SOURCE_ID = SOURCES[0]!.id;
 const VIDEO_PAGE: VideoPage = {
@@ -40,12 +43,13 @@ const VIDEO_PAGE: VideoPage = {
       published_at: "2026-11-02T00:00:00.000Z",
       duration_s: 1234,
       state: "indexed",
+      excluded: false,
       source_ids: [SOURCE_ID],
       url: "https://www.youtube.com/watch?v=kIMoP25meEo",
     },
   ],
   total: 1,
-  counts: { all: 3, indexed: 1, pending: 1, no_captions: 1, failed: 0 },
+  counts: { all: 3, indexed: 1, pending: 1, no_captions: 1, failed: 0, excluded: 0 },
 };
 
 // In-memory repo: USER owns WS only; OTHER_WS exists but belongs to someone else.
@@ -58,6 +62,21 @@ const repo: WorkspaceRepository = {
     owner === USER.id && id === WS && (query.source === undefined || query.source === SOURCE_ID) ? VIDEO_PAGE : null,
   addSource: async () => ({ created: true, source: SOURCES[0]! }),
   removeSource: async () => true,
+  renameWorkspace: async (owner, id, name) => (owner === USER.id && id === WS ? { id, name, videos_indexed: 3 } : null),
+  deleteWorkspace: async (owner, id) => owner === USER.id && id === WS,
+  setSourceSync: async (owner, id, sourceId, enabled) =>
+    owner === USER.id && id === WS && sourceId === SOURCE_ID ? { ...SOURCES[0]!, sync_enabled: enabled } : null,
+  syncSourceNow: async (owner, id, sourceId) => (owner === USER.id && id === WS && sourceId === SOURCE_ID ? { queued: true } : null),
+  moveSource: async (_owner, _id, sourceId, targetId) =>
+    sourceId !== SOURCE_ID
+      ? { status: "source_not_found" }
+      : targetId === OTHER_WS
+        ? { status: "target_not_found" }
+        : targetId === CLASH_WS
+          ? { status: "conflict" }
+          : { status: "moved", source: SOURCES[0]! },
+  retryVideo: async (_owner, _id, videoId) => (videoId === FAILED_VIDEO ? "queued" : videoId === VIDEO_PAGE.videos[0]!.id ? "not_failed" : "not_found"),
+  setVideoExcluded: async (_owner, _id, videoId) => videoId === VIDEO_PAGE.videos[0]!.id,
 };
 
 function fakeAuth(user: AuthUser | null): AuthGateway {
@@ -181,8 +200,8 @@ describe("GET /v1/workspaces/:id/videos", () => {
   });
 
   const invalid: Array<[string, string, string]> = [
-    ["state outside the four values", "?state=cleaned", "state must be one of: indexed, pending, no_captions, failed"],
-    ["empty state", "?state=", "state must be one of: indexed, pending, no_captions, failed"],
+    ["state outside the five values", "?state=cleaned", "state must be one of: indexed, pending, no_captions, failed, excluded"],
+    ["empty state", "?state=", "state must be one of: indexed, pending, no_captions, failed, excluded"],
     ["q over 200 characters", `?q=${"a".repeat(201)}`, "q must be at most 200 characters"],
     ["limit 0", "?limit=0", "limit must be an integer between 1 and 100"],
     ["limit 101", "?limit=101", "limit must be an integer between 1 and 100"],
@@ -743,5 +762,132 @@ describe("DELETE /v1/workspaces/:id/sources/:sourceId", () => {
     const res = await json(app, "DELETE", `/v1/workspaces/${WS}/sources/${sid}`);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "source_not_found", message: "Source not found" });
+  });
+});
+
+describe("workspace, source and video management routes", () => {
+  const FORBIDDEN_ORIGIN = "https://evil.example.com";
+  const build = (over: Partial<WorkspaceRepository> = {}) =>
+    createApp({ ...quotaDeps(), auth: signedIn, repo: { ...repo, ...over }, brain: neverBrain(), trustedOrigin: TRUSTED, corsOrigin: TRUSTED });
+  const send = (app: ReturnType<typeof createApp>, method: string, path: string, body?: unknown, origin?: string) =>
+    app.request(path, {
+      method,
+      headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const src = `/v1/workspaces/${WS}/sources/${SOURCE_ID}`;
+
+  it("PATCH workspace renames with the trimmed name; 400 on invalid names without touching the repo; 404 when not owned", async () => {
+    const renameWorkspace = vi.fn(repo.renameWorkspace);
+    const app = build({ renameWorkspace });
+    const ok = await send(app, "PATCH", `/v1/workspaces/${WS}`, { name: " New " });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ id: WS, name: "New", videos_indexed: 3 });
+    expect(renameWorkspace).toHaveBeenCalledWith(USER.id, WS, "New");
+    renameWorkspace.mockClear();
+    for (const body of [{ name: "" }, { name: "x".repeat(81) }, { name: 3 }]) {
+      const bad = await send(app, "PATCH", `/v1/workspaces/${WS}`, body);
+      expect(bad.status).toBe(400);
+    }
+    expect(renameWorkspace).not.toHaveBeenCalled();
+    const missing = await send(app, "PATCH", `/v1/workspaces/${OTHER_WS}`, { name: "X" });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "workspace_not_found", message: "Workspace not found" });
+  });
+
+  it("DELETE workspace answers 204, or 404 when not owned", async () => {
+    const app = build();
+    const ok = await send(app, "DELETE", `/v1/workspaces/${WS}`);
+    expect(ok.status).toBe(204);
+    expect(await ok.text()).toBe("");
+    expect((await send(app, "DELETE", `/v1/workspaces/${OTHER_WS}`)).status).toBe(404);
+  });
+
+  it("PATCH source sets sync_enabled; 400 when it is not a boolean; 404 for an unknown source", async () => {
+    const setSourceSync = vi.fn(repo.setSourceSync);
+    const app = build({ setSourceSync });
+    const ok = await send(app, "PATCH", src, { sync_enabled: false });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ id: SOURCE_ID, sync_enabled: false });
+    expect(setSourceSync).toHaveBeenCalledWith(USER.id, WS, SOURCE_ID, false);
+    setSourceSync.mockClear();
+    expect((await send(app, "PATCH", src, { sync_enabled: "no" })).status).toBe(400);
+    expect(setSourceSync).not.toHaveBeenCalled();
+    const unknown = await send(app, "PATCH", `/v1/workspaces/${WS}/sources/${OTHER_WS}`, { sync_enabled: true });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: "source_not_found", message: "Source not found" });
+  });
+
+  it("POST sync answers 202 when queued and 200 when one is already pending", async () => {
+    expect((await send(build(), "POST", `${src}/sync`)).status).toBe(202);
+    const pending = await send(build({ syncSourceNow: async () => ({ queued: false }) }), "POST", `${src}/sync`);
+    expect(pending.status).toBe(200);
+    expect(await pending.json()).toEqual({ queued: false });
+  });
+
+  it("POST move: 200, 409 on a clash, 404 on an unowned target, 400 on bad input", async () => {
+    const app = build();
+    expect((await send(app, "POST", `${src}/move`, { workspace_id: "55555555-5555-4555-8555-555555555555" })).status).toBe(200);
+    const clash = await send(app, "POST", `${src}/move`, { workspace_id: CLASH_WS });
+    expect(clash.status).toBe(409);
+    expect(await clash.json()).toEqual({ error: "source_exists", message: "The target workspace already has this source" });
+    expect((await send(app, "POST", `${src}/move`, { workspace_id: OTHER_WS })).status).toBe(404);
+    expect((await send(app, "POST", `${src}/move`, { workspace_id: WS })).status).toBe(400);
+    expect((await send(app, "POST", `${src}/move`, {})).status).toBe(400);
+  });
+
+  it("POST retry: 202 for a failed video, 409 for another state, 404 for an unknown video", async () => {
+    const app = build();
+    const retry = (id: string) => send(app, "POST", `/v1/workspaces/${WS}/videos/${id}/retry`);
+    const ok = await retry(FAILED_VIDEO);
+    expect(ok.status).toBe(202);
+    expect(await ok.json()).toEqual({ queued: true });
+    expect((await retry(VIDEO_PAGE.videos[0]!.id)).status).toBe(409);
+    expect((await retry(OTHER_WS)).status).toBe(404);
+  });
+
+  it("PATCH video excludes or includes; 400 on a non-boolean; 404 on an unknown video", async () => {
+    const app = build();
+    const path = (id: string) => `/v1/workspaces/${WS}/videos/${id}`;
+    const id = VIDEO_PAGE.videos[0]!.id;
+    const ok = await send(app, "PATCH", path(id), { excluded: true });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ id, excluded: true });
+    expect((await send(app, "PATCH", path(id), { excluded: 1 })).status).toBe(400);
+    expect((await send(app, "PATCH", path(OTHER_WS), { excluded: true })).status).toBe(404);
+  });
+
+  it("GET videos accepts state=excluded", async () => {
+    const listVideos = vi.fn(repo.listVideos);
+    const res = await build({ listVideos }).request(`/v1/workspaces/${WS}/videos?state=excluded`);
+    expect(res.status).toBe(200);
+    expect(listVideos).toHaveBeenCalledWith(USER.id, WS, expect.objectContaining({ state: "excluded" }));
+  });
+
+  it("rejects every new write from a foreign origin before touching the repo", async () => {
+    const fns = {
+      renameWorkspace: vi.fn(repo.renameWorkspace),
+      deleteWorkspace: vi.fn(repo.deleteWorkspace),
+      setSourceSync: vi.fn(repo.setSourceSync),
+      syncSourceNow: vi.fn(repo.syncSourceNow),
+      moveSource: vi.fn(repo.moveSource),
+      retryVideo: vi.fn(repo.retryVideo),
+      setVideoExcluded: vi.fn(repo.setVideoExcluded),
+    };
+    const app = build(fns);
+    const vid = VIDEO_PAGE.videos[0]!.id;
+    const writes: [string, string, unknown][] = [
+      ["PATCH", `/v1/workspaces/${WS}`, { name: "X" }],
+      ["DELETE", `/v1/workspaces/${WS}`, undefined],
+      ["PATCH", src, { sync_enabled: false }],
+      ["POST", `${src}/sync`, undefined],
+      ["POST", `${src}/move`, { workspace_id: CLASH_WS }],
+      ["POST", `/v1/workspaces/${WS}/videos/${vid}/retry`, undefined],
+      ["PATCH", `/v1/workspaces/${WS}/videos/${vid}`, { excluded: true }],
+    ];
+    for (const [method, path, body] of writes) {
+      expect((await send(app, method, path, body, FORBIDDEN_ORIGIN)).status, `${method} ${path}`).toBe(403);
+    }
+    for (const fn of Object.values(fns)) expect(fn).not.toHaveBeenCalled();
   });
 });

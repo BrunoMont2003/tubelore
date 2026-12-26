@@ -5,7 +5,7 @@ import { BrainUnavailableError, type BrainClient } from "../src/brain/client.js"
 import { MODEL_CATALOG } from "../src/byok.js";
 import { createKeyCipher } from "../src/crypto.js";
 import type { WorkspaceRepository } from "../src/repository.js";
-import { DAY, HEX_KEY, okCheckKey, quotaDeps } from "./fakes.js";
+import { DAY, HEX_KEY, noManagement, okCheckKey, quotaDeps } from "./fakes.js";
 
 const TRUSTED = "http://localhost:5173";
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -21,6 +21,7 @@ const repo: WorkspaceRepository = {
   createWorkspace: async (_o, name) => ({ id: WS, name, videos_indexed: 0 }),
   addSource: async () => null,
   removeSource: async () => true,
+  ...noManagement,
 };
 
 const auth = (user: AuthUser | null): AuthGateway => ({
